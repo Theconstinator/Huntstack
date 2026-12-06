@@ -1,0 +1,19 @@
+# Secrets: never commit. This repo is PUBLIC.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+
+# Local exports / scratch
+n8n/exports/
+*.log
+.DS_Store
+
+# Personal documents: never commit CVs, letters or exports.
+*.pdf
+*.doc
+*.docx
+*.odt
+*.rtf

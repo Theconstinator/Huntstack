@@ -1,0 +1,42 @@
+{
+  "_comment": "IDs only, no secrets. Credential and workflow IDs are references inside n8n, safe to publish.",
+  "sheet_id": "1yRgzF8yUfeyKgo0u-DeSNjga0YRij4k7sZCK5-scWyA",
+  "credentials": {
+    "googleSheetsOAuth2Api": {
+      "id": "hfjoMn0aE8XFg0UD",
+      "name": "Google Sheets account"
+    },
+    "googleDriveOAuth2Api": {
+      "id": "eWexaqAIkkC2Yhee",
+      "name": "Google Drive account"
+    },
+    "googleDocsOAuth2Api": {
+      "id": "vP3C5bE9WT6ahhVo",
+      "name": "Google Docs account"
+    },
+    "gmailOAuth2": {
+      "id": "tYeQyf1brXgb8mZ3",
+      "name": "Gmail account"
+    },
+    "anthropicApi": {
+      "id": "eyIGwEfwxOKPsi1B",
+      "name": "Anthropic account"
+    },
+    "openAiApi": {
+      "id": "",
+      "name": "OpenAI account"
+    },
+    "openRouterApi": {
+      "id": "",
+      "name": "OpenRouter account"
+    },
+    "googlePalmApi": {
+      "id": "",
+      "name": "Google Gemini account"
+    }
+  },
+  "workflows": {
+    "llm_router": "1psH7vjx9auOeKvc",
+    "smoke_test": ""
+  }
+}

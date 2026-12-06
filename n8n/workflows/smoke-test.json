@@ -1,0 +1,183 @@
+{
+  "name": "Smoke test",
+  "nodes": [
+    {
+      "id": "4bc7521c-8824-5729-a719-3fdd73bb49cf",
+      "name": "Run test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "4e7d1ade-a1d6-59f4-8271-19f6b09d7cf7",
+      "name": "Read Settings",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "1yRgzF8yUfeyKgo0u-DeSNjga0YRij4k7sZCK5-scWyA",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Settings",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "hfjoMn0aE8XFg0UD",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "6acacdbe-698a-54fd-9afe-fe55a31ab4a2",
+      "name": "Settings object",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Shared: turn Settings rows (key, value) into one object. Stop the run (no items) if paused.\nconst s = {};\nfor (const it of $input.all()) {\n  const k = String(it.json.key || '').trim();\n  if (k) s[k] = it.json.value;\n}\nconst truthy = v => String(v).trim().toUpperCase() === 'TRUE';\ns.paused = truthy(s.paused);\ns.dry_run = truthy(s.dry_run);\nfor (const k of ['daily_cap', 'fit_floor', 'cost_cap_per_app']) s[k] = Number(s[k]);\nif (s.paused) return [];\nreturn [{ json: { settings: s } }];\n"
+      }
+    },
+    {
+      "id": "77a0ca89-28cd-5507-9be9-5953e16444cf",
+      "name": "Read Models",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "1yRgzF8yUfeyKgo0u-DeSNjga0YRij4k7sZCK5-scWyA",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Models",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "hfjoMn0aE8XFg0UD",
+          "name": "Google Sheets account"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "34f4cfe6-8c2e-5fce-af85-a907e274e434",
+      "name": "Build calls",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Smoke test: one tiny call per model role, through the LLM Router.\nconst settings = $('Settings object').first().json.settings;\nconst models = {};\nfor (const it of $('Read Models').all()) models[String(it.json.role).trim()] = it.json;\nconst schema = {\n  type: 'object',\n  properties: { reply: { type: 'string' } },\n  required: ['reply'],\n  additionalProperties: false,\n};\nreturn ['fast', 'writer'].map(role => ({\n  json: {\n    model_cfg: models[role],\n    system: 'You are a connectivity test.',\n    user: 'Say OK. Put it in the field \"reply\".',\n    schema,\n    required: ['reply'],\n    max_tokens: 50,\n    workflow: 'Smoke test',\n    job_id: 'test',\n    step: `say ok (${role})`,\n    cost_so_far: 0,\n    cost_cap: settings.cost_cap_per_app,\n    settings_keys: Object.keys(settings).join(', '),\n  },\n}));\n"
+      }
+    },
+    {
+      "id": "d769322f-961c-5784-ad6b-0e4b57c09a45",
+      "name": "LLM Router",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "1psH7vjx9auOeKvc",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Run test": {
+      "main": [
+        [
+          {
+            "node": "Read Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Settings": {
+      "main": [
+        [
+          {
+            "node": "Settings object",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings object": {
+      "main": [
+        [
+          {
+            "node": "Read Models",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Models": {
+      "main": [
+        [
+          {
+            "node": "Build calls",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build calls": {
+      "main": [
+        [
+          {
+            "node": "LLM Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
