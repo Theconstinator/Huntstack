@@ -1,8 +1,8 @@
 // WHY: Smoke test that proves Sheets access and both model roles work end to end through the LLM Router.
 // UPSTREAM: "Settings object", "Read Models". DOWNSTREAM: "LLM Router" sub-workflow.
+// @include shared/model_rows.js
 const settings = $('Settings object').first().json.settings;
-const models = {};
-for (const it of $('Read Models').all()) models[String(it.json.role).trim()] = it.json;
+const models = modelsFromRows($('Read Models').all());
 const schema = {
   type: 'object',
   properties: { reply: { type: 'string' } },

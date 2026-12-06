@@ -1,6 +1,7 @@
 // WHY: The Settings tab is key/value rows; several workflows need it as one object.
 // UPSTREAM: none (pure function) fed with the items of a "Read Settings" Google Sheets node.
-// DOWNSTREAM: shared/settings_rows_to_object.js, error_handler/build_error_alert_email.js.
+// DOWNSTREAM: shared/settings_rows_to_object.js, error_handler/build_error_alert_email.js, shared/triage_terms.js,
+//             job_agent/normalize_and_filter_jobs.js (settingList).
 
 // Why: turns Sheet rows [{key, value}] into {key: value}, skipping rows without a key.
 function settingsFromRows(items) {
@@ -11,3 +12,6 @@ function settingsFromRows(items) {
   }
   return s;
 }
+
+// Why: splits a comma-separated Settings value into trimmed lowercase entries.
+const settingList = v => String(v || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);

@@ -20,7 +20,7 @@ const tailored = sums.filter(x => Number(x.cost_usd) > 0).length;
 const lines = [
   `Job Agent run ${ctx.today}${ctx.settings.dry_run ? ' (dry run: drafts only)' : ''}`, '',
   `Found on job boards: ${f.found || 0}`,
-  `New after filters: ${f.new_jobs || 0}  (dropped: ${JSON.stringify(f.dropped || {})})`,
+  `New after filters: ${f.new_jobs || 0}, of which re-applications after a rejection: ${f.reapplied || 0}  (dropped: ${JSON.stringify(f.dropped || {})})`,
   `Scored: ${sel.scored || 0}, above fit floor: ${sel.above_floor || 0}, selected today: ${sel.selected || 0} (room left in daily cap: ${sel.room === undefined ? '-' : sel.room})`,
   `Drafted: ${count('drafted')}, applied: ${count('applied')}, apply manually: ${count('manual')}, parked: ${count('parked')}, skipped: ${count('skipped')}`,
   '',

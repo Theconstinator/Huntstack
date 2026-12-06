@@ -1,8 +1,10 @@
 // WHY: Applies the hard rules before any money is spent on scoring: location (allowed_cities), excluded keywords and companies,
-//      companies already tried 3 times, jobs already applied to or listed, and duplicates within the run.
+//      companies already tried 3 times, jobs already applied to or listed, and duplicates within the run. A job whose earlier applications were all
+//      rejected and whose cooldown is over (ctx.reapply) is kept under its new id.
 // UPSTREAM: parse_job_listings.js (parsed_jobs) and "LLM Router (extract jobs)" (llm.data.jobs).
 // DOWNSTREAM: "Any new jobs?" IF node, then "Fetch job pages". build_run_report.js reads `stats` from item 0.
 // @include shared/job_identity.js
+// @include shared/settings_rows.js
 const ctx = $('Load run context').first().json.ctx;
 const meta = $('Parse job listings').first().json;
 const all = [...(meta.parsed_jobs || [])];
@@ -13,15 +15,14 @@ for (const it of $input.all()) {
   extractCost += l.cost_usd || 0;
   if (l.ok && l.data && Array.isArray(l.data.jobs)) all.push(...l.data.jobs);
 }
-// Why: settings hold comma-separated lists; split into trimmed lowercase entries.
-const list = s => String(s || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
-const badWords = list(ctx.settings.excluded_keywords);
-const badCompanies = list(ctx.settings.excluded_companies).map(normCompany);
+const badWords = settingList(ctx.settings.excluded_keywords);
+const badCompanies = settingList(ctx.settings.excluded_companies).map(normCompany);
 const known = new Set(ctx.known_ids);
 const seen = new Set();
-const allowedCities = list(ctx.settings.allowed_cities);
+const allowedCities = settingList(ctx.settings.allowed_cities);
 // Why: a posting can list several places; keep it if any is in allowed_cities and file it under that city.
 const cityInArea = j => (j.locations && j.locations.length ? j.locations : [j.city]).find(c => allowedCities.includes(normCity(c)));
+let reapplied = 0;
 const dropped = { outside_area: 0, excluded_keyword: 0, excluded_company: 0, three_attempts: 0, already_handled: 0, duplicate: 0 };
 const kept = [];
 for (const j of all) {
@@ -40,8 +41,9 @@ for (const j of all) {
   if (known.has(id)) { dropped.already_handled++; continue; }
   if (seen.has(id)) { dropped.duplicate++; continue; }
   seen.add(id);
-  kept.push({ ...j, id });
+  if (ctx.reapply[id]) reapplied++;
+  kept.push({ ...j, id: ctx.reapply[id] || id });
 }
-const stats = { found: all.length, new_jobs: kept.length, dropped, extract_cost: extractCost, page_errors: meta.page_errors || [] };
+const stats = { found: all.length, new_jobs: kept.length, reapplied, dropped, extract_cost: extractCost, page_errors: meta.page_errors || [] };
 if (!kept.length) return [{ json: { noop: true, stats } }];
 return kept.map((job, i) => ({ json: i === 0 ? { job, stats } : { job } }));

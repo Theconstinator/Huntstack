@@ -9,7 +9,7 @@ This repository is public. It holds **logic only**. Personal data (name, contact
 | Piece | Where it lives |
 | --- | --- |
 | Workflows | n8n Cloud, built from `n8n/` in this repo |
-| Settings, tracker, logs, model choice | Private Google Sheet (tabs `Settings`, `Models`, `Profile`, `Sources`, `Applications`, `Apply manually`, `Companies`, `Log`) |
+| Settings, tracker, logs, model choice | Private Google Sheet (tabs `Settings`, `Models`, `Profile`, `Sources`, `Applications`, `Apply manually`, `Companies`, `Log`, plus `Agency report queue`, `Unmatched emails`, `Triage preview` for Inbox triage) |
 | CV templates, fact bank, generated CVs | Private Google Drive folder |
 | API keys and Google sign-ins | n8n credentials |
 
@@ -23,6 +23,17 @@ No workflow calls an AI provider directly. Every model call goes through the **L
 The `Models` tab maps each role to a provider, model, prices and extra parameters. Supported providers: `anthropic`, `openai`, `openrouter`, `gemini`. To switch a role, edit its row; to add a provider, create its n8n credential, put its id in `n8n/config.json`, rebuild and re-upload the router (its HTTP node is disabled until a credential exists).
 
 The router also enforces the shared rules: prompt caching on the system prompt, JSON-only answers (structured outputs where the provider supports them), one retry on invalid JSON, a per-job cost cap, removal of em dashes and middle dots, and one row per call in the `Log` tab with tokens and cost.
+
+## Workflows
+
+- **Job Agent v0** (weekdays 08:00): finds, scores and tailors jobs, applies or lists them. Re-applying: a posting whose earlier applications were all `rejected`, at a company last applied to 30+ days ago, is tried again under a new id (`<old id>~r2`, `~r3`, ...), with a CV variant other than the rejected one (when another exists). The 3-attempts-per-company limit still applies. This lives in the Job Agent itself because only it sees the new postings, so there is no separate reapply workflow; the run report counts re-applications.
+- **Inbox triage** (weekdays 07:00, built disabled): reads Gmail received since `last_gmail_check` (a Gmail search that already pre-filters by keywords and skips ignored senders and your own mail), keeps mails whose subject or sender name has an application keyword or whose text has a strong phrase (e.g. "Ihre Bewerbung", "your application", "interview"), classifies each with the `fast` role (`rejection`, `interview_invite`, `acknowledgement`, `request_for_info`, `other`) and matches it to an `Applications` row by company name, then by sender domain (open applications first).
+  - rejections, interview invites and info requests always add an `Agency report queue` row (kinds `rejection`, `interview_invite`, `info_request`) and update the matched `Applications` row if there is one. Interview invites also email `notify_email` immediately.
+  - acknowledgements add one `application` row per application (status `acknowledged`, only from drafted/applied). Mails count as the same application when the first significant company word matches, they are within 3 days, and the roles match or one is blank or contains the other; rows already in the queue count too.
+  - `other` mails are ignored. `Unmatched emails` gets only job mails with no recognisable company, or with a failed classification.
+  - A row already in the target status is left alone, so re-running is safe. At most 200 messages (the oldest first) are handled per run; the rest follow on the next run.
+  - Preview mode (`triage_preview` = TRUE) writes only to `Triage preview` and changes nothing else, including the checkpoint. It looks back `triage_lookback_days` instead of using `last_gmail_check`.
+- **Evening summary** (weekdays 18:30, built disabled): adds jobs of today with fit at or above `fit_floor` and status `parked` to `Apply manually` if missing, then emails `notify_email`: applied or drafted today, size of the manual list with a link, today's rejections, interviews and info requests, today's `Agency report queue` counts by kind, today's model cost (from `Log`), top 3 parked reasons.
 
 ## Repository layout
 
@@ -65,7 +76,11 @@ python3 n8n/build.py
 - `fact_bank_doc`: Drive id of the fact bank document.
 - `applications_folder`: Drive folder id where generated CVs are stored.
 - `template_<cv variant>`: Drive id of the CV template for that variant.
-- `last_gmail_check`: timestamp of the last mailbox check.
+- `last_gmail_check`: ISO time of the newest mail Inbox triage has processed (it updates this itself).
+- `triage_keywords`: optional, comma-separated words that must appear in a mail's subject or sender name for it to be classified (default: Bewerbung, application, Absage, leider, interview, Vorstellungsgespräch, Vorstellungsgespraech, Einladung, candidate, Kandidat, Ihre Unterlagen).
+- `triage_ignore_senders`: optional, comma-separated sender domains or addresses that Inbox triage skips before classification (default: github.com, noreply.github.com, ycombinator.com).
+- `triage_preview`: TRUE runs Inbox triage in preview mode (see above).
+- `triage_lookback_days`: days of mail Inbox triage looks at in preview mode (default 14).
 
 `Profile` tab (key / value):
 
@@ -73,6 +88,14 @@ python3 n8n/build.py
 - `cv_variants`: the CV variants available and when each applies.
 - `cv_placeholders`: JSON list of template placeholders with their limits and bullet counts.
 - `allowed_titles`: job titles the candidate accepts.
+
+Extra tabs (first row = headers):
+
+- `Agency report queue`: applications, rejections, invites and info requests to report to the job agency; columns `date`, `company`, `title`, `kind`, `gmail_link`, `tracker_id`
+- `Unmatched emails`: `date`, `from`, `subject`, `type`, `company`, `role`, `gmail_link`
+- `Triage preview`: `date`, `from`, `subject`, `type`, `company`, `role`, `matched_application_id`, `planned_action`
+
+`Applications.status` values: `drafted`, `applied`, `parked`, plus (set by Inbox triage) `acknowledged`, `info_requested`, `interview`, `rejected`.
 
 ## Setup for a fresh clone
 

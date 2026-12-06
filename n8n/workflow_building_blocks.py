@@ -20,6 +20,7 @@ PROMPTS = {
     "__PROMPT_SCORE__": "prompts/score_job_fit_system.md",
     "__PROMPT_TAILOR__": "prompts/tailor_cv_and_letter_system.md",
     "__PROMPT_CRITIC__": "prompts/critic_check_application_system.md",
+    "__PROMPT_TRIAGE__": "prompts/classify_application_email_system.md",
 }
 
 
@@ -27,9 +28,19 @@ def js(path):
     """Why: Code nodes cannot import modules, so `// @include shared/x.js` lines are inlined at build time."""
     text = (SRC / path).read_text()
     text = re.sub(r"^// @include (\S+)\s*$", lambda m: js(m.group(1)), text, flags=re.M)
+    text = text.replace("__SHEET_ID__", CFG["sheet_id"])
     for token, prompt in PROMPTS.items():
         text = text.replace(token, json.dumps((SRC / prompt).read_text()))
     return text
+
+
+def switch_rule(expr, key):
+    """Why: one Switch rule that sends items whose `expr` equals `key` to an output named `key`."""
+    return {"conditions": {
+        "options": {"caseSensitive": True, "leftValue": "", "typeValidation": "strict", "version": 2},
+        "conditions": [{"id": f"rule-{key}", "leftValue": "={{ " + expr + " }}", "rightValue": key,
+                        "operator": {"type": "string", "operation": "equals"}}], "combinator": "and"},
+        "renameOutput": True, "outputKey": key}
 
 
 def nid(workflow, name):
@@ -99,20 +110,22 @@ class Workflow:
         return self.add(name, "n8n-nodes-base.googleSheets", 4.5, p,
                         credentials=cred("googleSheetsOAuth2Api"), **extra)
 
-    def sheet_write(self, name, tab, match_column=None, **extra):
-        """Why: rows are built in Code nodes, so writes auto-map item fields to column headers."""
+    def sheet_write(self, name, tab, match_column=None, ignore_extra=False, **extra):
+        """Why: rows are built in Code nodes, so writes auto-map item fields to column headers.
+        ignore_extra (update mode only) drops item fields that are not columns (routing tags); appends always do."""
         p = {"operation": "appendOrUpdate" if match_column else "append",
              "documentId": {"__rl": True, "value": CFG["sheet_id"], "mode": "id"},
              "sheetName": {"__rl": True, "value": tab, "mode": "name"},
              "columns": {"mappingMode": "autoMapInputData", "value": {},
                          "matchingColumns": [match_column] if match_column else [], "schema": []},
-             "options": {"handlingExtraData": "ignoreIt"} if not match_column else {}}
+             "options": {"handlingExtraData": "ignoreIt"} if (ignore_extra or not match_column) else {}}
         return self.add(name, "n8n-nodes-base.googleSheets", 4.5, p,
                         credentials=cred("googleSheetsOAuth2Api"), **extra)
 
     def http(self, name, method, url, cred_kind=None, body_expr=None, headers=None, response=None,
-             batch_interval_ms=None, on_error="continueErrorOutput", **extra):
-        """Why: every external call goes through here, with an error output so one failure parks one job."""
+             batch_interval_ms=None, pagination=None, on_error="continueErrorOutput", **extra):
+        """Why: every external call goes through here, with an error output so one failure parks one job.
+        pagination is n8n's own pagination option block, for list calls that return a next-page token."""
         p = {"method": method, "url": url, "options": {"timeout": 180000}}
         if cred_kind:
             p.update({"authentication": "predefinedCredentialType", "nodeCredentialType": cred_kind})
@@ -123,6 +136,8 @@ class Workflow:
                       "headerParameters": {"parameters": [{"name": k, "value": v} for k, v in headers.items()]}})
         if response:
             p["options"]["response"] = {"response": {"responseFormat": response, "outputPropertyName": "data"}}
+        if pagination:
+            p["options"]["pagination"] = {"pagination": pagination}
         if batch_interval_ms:
             p["options"]["batching"] = {"batch": {"batchSize": 1, "batchInterval": batch_interval_ms}}
         return self.add(name, "n8n-nodes-base.httpRequest", 4.2, p,
@@ -137,6 +152,12 @@ class Workflow:
                                 "rightValue": "", "operator": {"type": "boolean", "operation": "true", "singleValue": True}}],
                 "combinator": "and"},
             "options": {}})
+
+    def route(self, name, field, keys):
+        """Why: Switch that sends each item to the output named by its `field`, so every kind of write is its
+        own branch that ends separately (no rejoin). Output i is keys[i]; unmatched items are dropped."""
+        return self.add(name, "n8n-nodes-base.switch", 3.2, {
+            "rules": {"values": [switch_rule(f"$json.{field}", k) for k in keys]}, "options": {}})
 
     def call_workflow(self, name, workflow_key, per_item=False, **extra):
         """Why: runs a sub-workflow. per_item=True starts one sub-run per item, so a sub-workflow with

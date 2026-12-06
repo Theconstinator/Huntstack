@@ -1,6 +1,8 @@
 // WHY: One definition of "the same job" and "the same company", so dedupe, exclusions, the Companies tab and
 //      CV file names all agree. Included at build time by `// @include shared/job_identity.js`.
-// UPSTREAM: none (pure functions). DOWNSTREAM: job_agent/*.js and process_job/*.js that include it.
+// UPSTREAM: none (pure functions). DOWNSTREAM: job_agent/{load_run_context,extract_job_descriptions,normalize_and_filter_jobs}.js,
+//           inbox_triage/plan_triage_actions.js, process_job/{decide_final_version,build_application_row,
+//           name_pdf_and_check_company,build_company_row}.js.
 
 // Why: company names arrive as "Foo GmbH", "FOO AG", "Foo & Co. KG"; all must map to one key.
 function normCompany(name) {

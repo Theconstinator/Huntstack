@@ -1,7 +1,8 @@
 // WHY: The Gmail API takes one base64url MIME message. Building it ourselves keeps full control: no
 //      "sent with n8n" footer, UTF-8 subjects, and the CV attached under the exact file name we checked.
 // UPSTREAM: none (pure function). DOWNSTREAM: process_job/build_application_email.js,
-//           job_agent/build_run_report.js, error_handler/build_error_alert_email.js.
+//           job_agent/build_run_report.js, error_handler/build_error_alert_email.js,
+//           inbox_triage/plan_triage_actions.js, evening_summary/plan_evening_summary.js.
 
 // Why: Gmail's raw field must be base64url without padding.
 function toBase64Url(buf) {

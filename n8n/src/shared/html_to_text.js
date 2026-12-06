@@ -1,5 +1,6 @@
 // WHY: Job pages arrive as HTML; models and filters need plain text. Included at build time.
-// UPSTREAM: none (pure function). DOWNSTREAM: job_agent/parse_job_listings.js, job_agent/extract_job_descriptions.js.
+// UPSTREAM: none (pure function). DOWNSTREAM: job_agent/parse_job_listings.js, job_agent/extract_job_descriptions.js,
+//           inbox_triage/prefilter_application_emails.js.
 
 // Why: strips scripts, styles and tags, decodes common entities, collapses whitespace.
 function htmlToText(html) {

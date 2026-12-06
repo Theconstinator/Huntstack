@@ -8,7 +8,7 @@ DOWNSTREAM: n8n/workflows/*.json, uploaded to n8n Cloud.
 
 Usage: python3 n8n/build.py
 """
-from workflow_building_blocks import CFG, ROOT, Workflow, has_cred
+from workflow_building_blocks import CFG, ROOT, Workflow, has_cred, switch_rule
 
 OUT = ROOT / "workflows"
 GOOGLE_API = "https://www.googleapis.com"
@@ -30,15 +30,8 @@ def llm_router():
                  ("gemini", "Gemini", "googlePalmApi", None)]
     w.start()
     w.code("Build request", "llm_router/build_provider_request.js", per_item=True)
-    def rule(key):
-        """Why: one Switch rule that routes items whose provider equals `key` to a named output."""
-        return {"conditions": {
-            "options": {"caseSensitive": True, "leftValue": "", "typeValidation": "strict", "version": 2},
-            "conditions": [{"id": f"rule-{key}", "leftValue": "={{ $json.provider }}", "rightValue": key,
-                            "operator": {"type": "string", "operation": "equals"}}], "combinator": "and"},
-            "renameOutput": True, "outputKey": key}
     w.add("Provider", "n8n-nodes-base.switch", 3.2, {
-        "rules": {"values": [rule(p[0]) for p in providers] + [rule("noop")]},
+        "rules": {"values": [switch_rule("$json.provider", p[0]) for p in providers] + [switch_rule("$json.provider", "noop")]},
         "options": {"fallbackOutput": "extra", "renameFallbackOutput": "skip"}})
     w.chain("Start", "Build request", "Provider")
     for i, (_, label, kind, headers) in enumerate(providers):
@@ -186,6 +179,86 @@ def process_job():
     return w
 
 
+def inbox_triage():
+    """Why: weekday-morning mailbox check: classifies application replies and updates the tracker, or in
+    preview mode only writes what it would do to the `Triage preview` tab."""
+    w = Workflow("Inbox triage", on_error_alert())
+    w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
+    w.add("Weekdays 07:00", "n8n-nodes-base.scheduleTrigger", 1.2,
+          {"rule": {"interval": [{"field": "cronExpression", "expression": "0 7 * * 1-5"}]}}, disabled=True)
+    w.sheet_read("Read Settings", "Settings")
+    w.code("Settings object", "shared/settings_rows_to_object.js")
+    reads = [w.sheet_read(f"Read {tab}", tab, executeOnce=True, alwaysOutputData=True)
+             for tab in ["Models", "Applications", "Companies", "Agency report queue"]]
+    w.code("Plan Gmail search", "inbox_triage/plan_gmail_search.js")
+    w.http("List Gmail messages", "GET",
+           f"={GMAIL_API}/messages?maxResults=500&q={{{{ encodeURIComponent($json.q) }}}}", cred_kind="gmailOAuth2",
+           on_error="stopWorkflow", pagination={
+               "paginationMode": "updateAParameterInEachRequest",
+               "parameters": {"parameters": [{"type": "qs", "name": "pageToken", "value": "={{ $response.body.nextPageToken }}"}]},
+               "paginationCompleteWhen": "other", "completeExpression": "={{ !$response.body.nextPageToken }}",
+               "limitPagesFetched": True, "maxRequests": 2})
+    w.code("Build message fetch list", "inbox_triage/build_message_fetch_list.js")
+    w.is_true("Any messages?", "$json.noop !== true")
+    w.http("Fetch Gmail messages", "GET", f"={GMAIL_API}/messages/{{{{ $json.id }}}}?format=full&fields=id,internalDate,snippet,payload",
+           cred_kind="gmailOAuth2", batch_interval_ms=150, on_error="continueRegularOutput")
+    w.code("Prefilter application emails", "inbox_triage/prefilter_application_emails.js")
+    w.code("Build classification calls", "inbox_triage/build_classification_calls.js", per_item=True)
+    w.call_workflow("LLM Router (classify)", "llm_router", per_item=True)
+    w.code("Plan triage actions", "inbox_triage/plan_triage_actions.js")
+    targets = ["applications", "companies", "agency_report", "unmatched", "email", "preview", "checkpoint"]
+    w.route("Route triage actions", "_target", targets)
+    writers = [
+        w.sheet_write("Update Applications status", "Applications", match_column="id", ignore_extra=True, onError="continueRegularOutput"),
+        w.sheet_write("Update Companies rejections", "Companies", match_column="company", ignore_extra=True, onError="continueRegularOutput"),
+        w.sheet_write("Append to Agency report queue", "Agency report queue", onError="continueRegularOutput"),
+        w.sheet_write("Append to Unmatched emails", "Unmatched emails", onError="continueRegularOutput"),
+        w.http("Send interview notice", "POST", f"{GMAIL_API}/messages/send", cred_kind="gmailOAuth2",
+               body_expr="={{ JSON.stringify({ raw: $json.raw }) }}", on_error="continueRegularOutput"),
+        w.sheet_write("Append to Triage preview", "Triage preview", onError="continueRegularOutput"),
+        w.sheet_write("Save last_gmail_check", "Settings", match_column="key", ignore_extra=True, onError="continueRegularOutput"),
+    ]
+
+    w.link("Run manually", "Read Settings")
+    w.link("Weekdays 07:00", "Read Settings")
+    w.chain("Read Settings", "Settings object", *reads, "Plan Gmail search", "List Gmail messages",
+            "Build message fetch list", "Any messages?")
+    w.link("Any messages?", "Fetch Gmail messages", out=0)
+    w.chain("Fetch Gmail messages", "Prefilter application emails", "Build classification calls",
+            "LLM Router (classify)", "Plan triage actions", "Route triage actions")
+    for i, writer in enumerate(writers):  # checkpoint is the last output, so it runs after the other writes
+        w.link("Route triage actions", writer, out=i)
+    return w
+
+
+def evening_summary():
+    """Why: end-of-day email with the day's applications, rejections, interviews, cost and parked reasons;
+    first moves good parked jobs that are missing onto the `Apply manually` tab."""
+    w = Workflow("Evening summary", on_error_alert())
+    w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
+    w.add("Weekdays 18:30", "n8n-nodes-base.scheduleTrigger", 1.2,
+          {"rule": {"interval": [{"field": "cronExpression", "expression": "30 18 * * 1-5"}]}}, disabled=True)
+    w.sheet_read("Read Settings", "Settings")
+    w.code("Settings object", "shared/settings_rows_to_object.js")
+    reads = [w.sheet_read(f"Read {tab}", tab, executeOnce=True, alwaysOutputData=True)
+             for tab in ["Applications", "Apply manually", "Log", "Agency report queue"]]
+    w.http("Fetch sheet tab ids", "GET",
+           f"=https://sheets.googleapis.com/v4/spreadsheets/{CFG['sheet_id']}?fields=sheets.properties(sheetId,title)",
+           cred_kind="googleSheetsOAuth2Api", on_error="continueRegularOutput", executeOnce=True)
+    w.code("Plan evening summary", "evening_summary/plan_evening_summary.js")
+    w.route("Route summary actions", "_target", ["manual", "email"])
+    w.sheet_write("Append to Apply manually", "Apply manually", onError="continueRegularOutput")
+    w.http("Send evening summary", "POST", f"{GMAIL_API}/messages/send", cred_kind="gmailOAuth2",
+           body_expr="={{ JSON.stringify({ raw: $json.raw }) }}", on_error="stopWorkflow")
+
+    w.link("Run manually", "Read Settings")
+    w.link("Weekdays 18:30", "Read Settings")
+    w.chain("Read Settings", "Settings object", *reads, "Fetch sheet tab ids", "Plan evening summary", "Route summary actions")
+    w.link("Route summary actions", "Append to Apply manually", out=0)
+    w.link("Route summary actions", "Send evening summary", out=1)
+    return w
+
+
 def error_handler():
     """Emails the workflow name, node and error whenever another Huntstack workflow crashes."""
     w = Workflow("Error handler")
@@ -215,7 +288,8 @@ if __name__ == "__main__":
     import json
     OUT.mkdir(exist_ok=True)
     for fname, build in [("llm-router.json", llm_router), ("job-agent-v0.json", job_agent),
-                         ("process-one-job.json", process_job), ("error-handler.json", error_handler),
+                         ("process-one-job.json", process_job), ("inbox-triage.json", inbox_triage),
+                         ("evening-summary.json", evening_summary), ("error-handler.json", error_handler),
                          ("smoke-test.json", smoke_test)]:
         (OUT / fname).write_text(json.dumps(build().json(), indent=2, ensure_ascii=False) + "\n")
         print("wrote", OUT / fname)
