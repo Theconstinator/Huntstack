@@ -1,7 +1,11 @@
-// LLM Router: turn a provider-neutral request into a provider-specific HTTP call.
-// Input fields (from caller): model_cfg (row from Models tab), system, user, schema (optional JSON schema),
-// required (array of field names), max_tokens, workflow, job_id, step, cost_so_far, cost_cap.
+// WHY: Turns a provider-neutral model request into the HTTP call for the provider named in the Models tab,
+//      so no workflow ever depends on one AI vendor. Also enforces the per-job cost cap before any call.
+// UPSTREAM: any workflow calling the "LLM Router" sub-workflow (fields: model_cfg, system, user, schema,
+//           max_tokens, workflow, job_id, step, cost_so_far, cost_cap; noop=true skips the call).
+// DOWNSTREAM: "Provider" switch -> one "Call <provider>" HTTP node, or straight to the end for skip/noop.
 const j = $json;
+// Caller has nothing to ask this time: pass straight through without a call or a Log row.
+if (j.noop) return { json: { ...j, provider: 'noop' } };
 const cfg = j.model_cfg || {};
 const attempt = j.retry ? Number(j.attempt || 1) + 1 : Number(j.attempt || 1);
 const costSoFar = Number(j.cost_so_far || 0);

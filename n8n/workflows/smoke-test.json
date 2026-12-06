@@ -2,7 +2,7 @@
   "name": "Smoke test",
   "nodes": [
     {
-      "id": "4bc7521c-8824-5729-a719-3fdd73bb49cf",
+      "id": "4368b4b7-b805-530d-aa04-d49e4cc66e4a",
       "name": "Run test",
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
@@ -13,12 +13,12 @@
       "parameters": {}
     },
     {
-      "id": "4e7d1ade-a1d6-59f4-8271-19f6b09d7cf7",
+      "id": "b49fb820-09b9-54d2-86d6-4036fc062f88",
       "name": "Read Settings",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        220,
+        260,
         300
       ],
       "parameters": {
@@ -43,25 +43,25 @@
       }
     },
     {
-      "id": "6acacdbe-698a-54fd-9afe-fe55a31ab4a2",
+      "id": "d084abd8-82c5-5a76-af0b-27ee7fd77f2a",
       "name": "Settings object",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        440,
+        520,
         300
       ],
       "parameters": {
-        "jsCode": "// Shared: turn Settings rows (key, value) into one object. Stop the run (no items) if paused.\nconst s = {};\nfor (const it of $input.all()) {\n  const k = String(it.json.key || '').trim();\n  if (k) s[k] = it.json.value;\n}\nconst truthy = v => String(v).trim().toUpperCase() === 'TRUE';\ns.paused = truthy(s.paused);\ns.dry_run = truthy(s.dry_run);\nfor (const k of ['daily_cap', 'fit_floor', 'cost_cap_per_app']) s[k] = Number(s[k]);\nif (s.paused) return [];\nreturn [{ json: { settings: s } }];\n"
+        "jsCode": "// WHY: Every workflow starts by reading the Settings tab; this turns its key/value rows into one object\n//      and stops the run (returns no items) when paused = TRUE.\n// UPSTREAM: \"Read Settings\" Google Sheets node. DOWNSTREAM: the rest of the workflow (reads `settings`).\n// WHY: The Settings tab is key/value rows; several workflows need it as one object.\n// UPSTREAM: none (pure function) fed with the items of a \"Read Settings\" Google Sheets node.\n// DOWNSTREAM: shared/settings_rows_to_object.js, error_handler/build_error_alert_email.js.\n\n// Why: turns Sheet rows [{key, value}] into {key: value}, skipping rows without a key.\nfunction settingsFromRows(items) {\n  const s = {};\n  for (const it of items) {\n    const k = String(it.json.key || '').trim();\n    if (k) s[k] = it.json.value;\n  }\n  return s;\n}\n\nconst s = settingsFromRows($input.all());\n// Why: Sheet cells hold booleans as the text TRUE/FALSE.\nconst truthy = v => String(v).trim().toUpperCase() === 'TRUE';\ns.paused = truthy(s.paused);\ns.dry_run = truthy(s.dry_run);\nfor (const k of ['daily_cap', 'fit_floor', 'cost_cap_per_app']) s[k] = Number(s[k]);\nif (s.paused) return [];\nreturn [{ json: { settings: s } }];\n"
       }
     },
     {
-      "id": "77a0ca89-28cd-5507-9be9-5953e16444cf",
+      "id": "16676b13-cd8d-5f4a-9aac-580ccd513fb1",
       "name": "Read Models",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        660,
+        780,
         300
       ],
       "parameters": {
@@ -87,25 +87,25 @@
       "executeOnce": true
     },
     {
-      "id": "34f4cfe6-8c2e-5fce-af85-a907e274e434",
+      "id": "42919065-19a0-5acb-b6fb-b3288f796581",
       "name": "Build calls",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        880,
+        1040,
         300
       ],
       "parameters": {
-        "jsCode": "// Smoke test: one tiny call per model role, through the LLM Router.\nconst settings = $('Settings object').first().json.settings;\nconst models = {};\nfor (const it of $('Read Models').all()) models[String(it.json.role).trim()] = it.json;\nconst schema = {\n  type: 'object',\n  properties: { reply: { type: 'string' } },\n  required: ['reply'],\n  additionalProperties: false,\n};\nreturn ['fast', 'writer'].map(role => ({\n  json: {\n    model_cfg: models[role],\n    system: 'You are a connectivity test.',\n    user: 'Say OK. Put it in the field \"reply\".',\n    schema,\n    required: ['reply'],\n    max_tokens: 50,\n    workflow: 'Smoke test',\n    job_id: 'test',\n    step: `say ok (${role})`,\n    cost_so_far: 0,\n    cost_cap: settings.cost_cap_per_app,\n    settings_keys: Object.keys(settings).join(', '),\n  },\n}));\n"
+        "jsCode": "// WHY: Smoke test that proves Sheets access and both model roles work end to end through the LLM Router.\n// UPSTREAM: \"Settings object\", \"Read Models\". DOWNSTREAM: \"LLM Router\" sub-workflow.\nconst settings = $('Settings object').first().json.settings;\nconst models = {};\nfor (const it of $('Read Models').all()) models[String(it.json.role).trim()] = it.json;\nconst schema = {\n  type: 'object',\n  properties: { reply: { type: 'string' } },\n  required: ['reply'],\n  additionalProperties: false,\n};\nreturn ['fast', 'writer'].map(role => ({\n  json: {\n    model_cfg: models[role],\n    system: 'You are a connectivity test.',\n    user: 'Say OK. Put it in the field \"reply\".',\n    schema,\n    max_tokens: 50,\n    workflow: 'Smoke test',\n    job_id: 'test',\n    step: `say ok (${role})`,\n    cost_so_far: 0,\n    cost_cap: settings.cost_cap_per_app,\n  },\n}));\n"
       }
     },
     {
-      "id": "d769322f-961c-5784-ad6b-0e4b57c09a45",
+      "id": "7f6c03bc-5dd9-5a41-90a4-c31d14c643f1",
       "name": "LLM Router",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        1100,
+        1300,
         300
       ],
       "parameters": {
@@ -116,7 +116,8 @@
         },
         "options": {
           "waitForSubWorkflow": true
-        }
+        },
+        "mode": "each"
       }
     }
   ],
@@ -178,6 +179,7 @@
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "timezone": "Europe/Vienna"
   }
 }

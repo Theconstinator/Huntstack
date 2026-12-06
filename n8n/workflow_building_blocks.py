@@ -1,0 +1,152 @@
+"""Node builders shared by every Huntstack workflow definition.
+
+WHY: n8n workflow JSON is verbose and easy to get subtly wrong (node versions, credential shapes, error
+     outputs). One function per node kind keeps the workflow definitions in build.py short and consistent.
+UPSTREAM: n8n/config.json (sheet id, credential ids), n8n/src/**/*.js (Code node bodies),
+          n8n/src/prompts/*.md (inlined into code as __PROMPT_<NAME>__ constants).
+DOWNSTREAM: n8n/build.py, which assembles workflows from these blocks and writes n8n/workflows/*.json.
+"""
+import json
+import pathlib
+import re
+import uuid
+
+ROOT = pathlib.Path(__file__).resolve().parent
+SRC = ROOT / "src"
+CFG = json.loads((ROOT / "config.json").read_text())
+
+PROMPTS = {
+    "__PROMPT_SCOUT__": "prompts/scout_extract_jobs_system.md",
+    "__PROMPT_SCORE__": "prompts/score_job_fit_system.md",
+    "__PROMPT_TAILOR__": "prompts/tailor_cv_and_letter_system.md",
+    "__PROMPT_CRITIC__": "prompts/critic_check_application_system.md",
+}
+
+
+def js(path):
+    """Why: Code nodes cannot import modules, so `// @include shared/x.js` lines are inlined at build time."""
+    text = (SRC / path).read_text()
+    text = re.sub(r"^// @include (\S+)\s*$", lambda m: js(m.group(1)), text, flags=re.M)
+    for token, prompt in PROMPTS.items():
+        text = text.replace(token, json.dumps((SRC / prompt).read_text()))
+    return text
+
+
+def nid(workflow, name):
+    """Why: stable node ids keep rebuilt workflows diff-friendly."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"huntstack/{workflow}/{name}"))
+
+
+def cred(kind):
+    """Why: a node without a configured credential is written without one instead of with a broken id."""
+    c = CFG["credentials"][kind]
+    return {kind: {"id": c["id"], "name": c["name"]}} if c["id"] else None
+
+
+def has_cred(kind):
+    """Why: provider nodes without a credential are written disabled so the router still imports."""
+    return bool(CFG["credentials"][kind]["id"])
+
+
+class Workflow:
+    """Why: collects nodes and connections so definitions read top to bottom like the flow itself."""
+
+    def __init__(self, name, settings=None):
+        self.name, self.nodes, self.conns = name, [], {}
+        self.settings = {"executionOrder": "v1", "timezone": "Europe/Vienna", **(settings or {})}
+
+    def add(self, name, type_, version, params, **extra):
+        """Why: single place that builds a node dict with a stable id and a left-to-right position."""
+        x, y = 260 * len(self.nodes), 300
+        n = {"id": nid(self.name, name), "name": name, "type": type_, "typeVersion": version,
+             "position": [x, y], "parameters": params}
+        n.update({k: v for k, v in extra.items() if v is not None})
+        self.nodes.append(n)
+        return name
+
+    def link(self, src, dst, out=0):
+        """Why: connects one output of a node (out) to the next node's input."""
+        outs = self.conns.setdefault(src, {"main": []})["main"]
+        while len(outs) <= out:
+            outs.append([])
+        outs[out].append({"node": dst, "type": "main", "index": 0})
+
+    def chain(self, *names):
+        """Why: wires a straight line of nodes through their first outputs."""
+        for a, b in zip(names, names[1:]):
+            self.link(a, b)
+
+    def json(self):
+        """Why: the dict n8n imports as a workflow."""
+        return {"name": self.name, "nodes": self.nodes, "connections": self.conns, "settings": self.settings}
+
+    # ---- node kinds -------------------------------------------------------------------------------
+
+    def code(self, name, path, per_item=False, **extra):
+        """Why: Code node whose body is a src/ file with includes and prompts inlined."""
+        p = {"jsCode": js(path)}
+        if per_item:
+            p["mode"] = "runOnceForEachItem"
+        return self.add(name, "n8n-nodes-base.code", 2, p, **extra)
+
+    def sheet_read(self, name, tab, filter_id_expr=None, **extra):
+        """Why: reads a whole tab, or only the rows whose id column matches filter_id_expr."""
+        p = {"operation": "read",
+             "documentId": {"__rl": True, "value": CFG["sheet_id"], "mode": "id"},
+             "sheetName": {"__rl": True, "value": tab, "mode": "name"}, "options": {}}
+        if filter_id_expr:
+            p["filtersUI"] = {"values": [{"lookupColumn": "id", "lookupValue": filter_id_expr}]}
+        return self.add(name, "n8n-nodes-base.googleSheets", 4.5, p,
+                        credentials=cred("googleSheetsOAuth2Api"), **extra)
+
+    def sheet_write(self, name, tab, match_column=None, **extra):
+        """Why: rows are built in Code nodes, so writes auto-map item fields to column headers."""
+        p = {"operation": "appendOrUpdate" if match_column else "append",
+             "documentId": {"__rl": True, "value": CFG["sheet_id"], "mode": "id"},
+             "sheetName": {"__rl": True, "value": tab, "mode": "name"},
+             "columns": {"mappingMode": "autoMapInputData", "value": {},
+                         "matchingColumns": [match_column] if match_column else [], "schema": []},
+             "options": {"handlingExtraData": "ignoreIt"} if not match_column else {}}
+        return self.add(name, "n8n-nodes-base.googleSheets", 4.5, p,
+                        credentials=cred("googleSheetsOAuth2Api"), **extra)
+
+    def http(self, name, method, url, cred_kind=None, body_expr=None, headers=None, response=None,
+             batch_interval_ms=None, on_error="continueErrorOutput", **extra):
+        """Why: every external call goes through here, with an error output so one failure parks one job."""
+        p = {"method": method, "url": url, "options": {"timeout": 180000}}
+        if cred_kind:
+            p.update({"authentication": "predefinedCredentialType", "nodeCredentialType": cred_kind})
+        if body_expr:
+            p.update({"sendBody": True, "specifyBody": "json", "jsonBody": body_expr})
+        if headers:
+            p.update({"sendHeaders": True,
+                      "headerParameters": {"parameters": [{"name": k, "value": v} for k, v in headers.items()]}})
+        if response:
+            p["options"]["response"] = {"response": {"responseFormat": response, "outputPropertyName": "data"}}
+        if batch_interval_ms:
+            p["options"]["batching"] = {"batch": {"batchSize": 1, "batchInterval": batch_interval_ms}}
+        return self.add(name, "n8n-nodes-base.httpRequest", 4.2, p,
+                        credentials=cred(cred_kind) if cred_kind else None, onError=on_error, **extra)
+
+    def is_true(self, name, expr):
+        """Why: IF node that routes on one boolean expression (true -> output 0, false -> output 1)."""
+        return self.add(name, "n8n-nodes-base.if", 2.2, {
+            "conditions": {
+                "options": {"caseSensitive": True, "leftValue": "", "typeValidation": "loose", "version": 2},
+                "conditions": [{"id": nid(self.name, name + "/cond"), "leftValue": "={{ " + expr + " }}",
+                                "rightValue": "", "operator": {"type": "boolean", "operation": "true", "singleValue": True}}],
+                "combinator": "and"},
+            "options": {}})
+
+    def call_workflow(self, name, workflow_key, per_item=False, **extra):
+        """Why: runs a sub-workflow. per_item=True starts one sub-run per item, so a sub-workflow with
+        branches (like the LLM Router's error and retry paths) returns every item, not just the last branch."""
+        params = {"workflowId": {"__rl": True, "value": CFG["workflows"][workflow_key], "mode": "id"},
+                  "options": {"waitForSubWorkflow": True}}
+        if per_item:
+            params["mode"] = "each"
+        return self.add(name, "n8n-nodes-base.executeWorkflow", 1.2, params, **extra)
+
+    def start(self):
+        """Why: entry point of a sub-workflow; passes the caller's items through unchanged."""
+        return self.add("Start", "n8n-nodes-base.executeWorkflowTrigger", 1.1, {"inputSource": "passthrough"})

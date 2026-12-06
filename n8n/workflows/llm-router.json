@@ -2,7 +2,7 @@
   "name": "LLM Router",
   "nodes": [
     {
-      "id": "c36ebb04-5c9b-5b65-8f5d-b210f3a165ef",
+      "id": "edfd69d5-3bb8-5042-bea3-f003892e6f8f",
       "name": "Start",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.1,
@@ -15,26 +15,26 @@
       }
     },
     {
-      "id": "aa9c9bd1-3ede-55b8-a80b-c34f5e3ec93d",
+      "id": "a233faef-ed05-5641-9a75-d46f61c20930",
       "name": "Build request",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        220,
+        260,
         300
       ],
       "parameters": {
-        "jsCode": "// LLM Router: turn a provider-neutral request into a provider-specific HTTP call.\n// Input fields (from caller): model_cfg (row from Models tab), system, user, schema (optional JSON schema),\n// required (array of field names), max_tokens, workflow, job_id, step, cost_so_far, cost_cap.\nconst j = $json;\nconst cfg = j.model_cfg || {};\nconst attempt = j.retry ? Number(j.attempt || 1) + 1 : Number(j.attempt || 1);\nconst costSoFar = Number(j.cost_so_far || 0);\nconst cap = Number(j.cost_cap || 0);\nconst provider = String(cfg.provider || '').toLowerCase().trim();\nconst out = { ...j, attempt, retry: false, cost_so_far: costSoFar, router_cost: Number(j.router_cost || 0), provider };\n\nif (cap > 0 && costSoFar >= cap) {\n  return { json: { ...out, provider: 'skip', skip_reason: `cost cap reached (${costSoFar.toFixed(4)} >= ${cap})` } };\n}\n\nlet params = {};\ntry { params = cfg.params_json ? JSON.parse(cfg.params_json) : {}; } catch (e) { params = {}; }\n\nconst system = String(j.system || '') + '\\n\\nAnswer with one JSON object only. No prose, no code fences.';\nlet user = String(j.user || '');\nif (attempt > 1 && j.previous_error) {\n  user += `\\n\\nYour previous answer was rejected: ${j.previous_error}\\nReturn the corrected JSON only.`;\n}\nconst maxTokens = Number(j.max_tokens || 1000);\nconst schema = j.schema || null;\nlet req;\n\nif (provider === 'anthropic') {\n  const body = {\n    model: cfg.model,\n    max_tokens: maxTokens,\n    // Long, repeated context goes in system; cached so repeat calls are cheap.\n    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],\n    messages: [{ role: 'user', content: user }],\n  };\n  for (const [k, v] of Object.entries(params)) {\n    body[k] = k === 'output_config' ? { ...(body.output_config || {}), ...v } : v;\n  }\n  if (schema) body.output_config = { ...(body.output_config || {}), format: { type: 'json_schema', schema } };\n  req = { url: 'https://api.anthropic.com/v1/messages', body };\n} else if (provider === 'openai' || provider === 'openrouter') {\n  const body = {\n    model: cfg.model,\n    messages: [{ role: 'system', content: system }, { role: 'user', content: user }],\n    response_format: schema\n      ? { type: 'json_schema', json_schema: { name: 'output', strict: true, schema } }\n      : { type: 'json_object' },\n    ...params,\n  };\n  if (provider === 'openai') body.max_completion_tokens = maxTokens; else body.max_tokens = maxTokens;\n  req = {\n    url: provider === 'openai' ? 'https://api.openai.com/v1/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions',\n    body,\n  };\n} else if (provider === 'gemini') {\n  const body = {\n    systemInstruction: { parts: [{ text: system }] },\n    contents: [{ role: 'user', parts: [{ text: user }] }],\n    generationConfig: { maxOutputTokens: maxTokens, responseMimeType: 'application/json', ...(params.generationConfig || {}) },\n  };\n  req = { url: `https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent`, body };\n} else {\n  return { json: { ...out, provider: 'skip', skip_reason: `unknown provider \"${provider}\" in Models tab` } };\n}\n\nreturn { json: { ...out, req } };\n",
+        "jsCode": "// WHY: Turns a provider-neutral model request into the HTTP call for the provider named in the Models tab,\n//      so no workflow ever depends on one AI vendor. Also enforces the per-job cost cap before any call.\n// UPSTREAM: any workflow calling the \"LLM Router\" sub-workflow (fields: model_cfg, system, user, schema,\n//           max_tokens, workflow, job_id, step, cost_so_far, cost_cap; noop=true skips the call).\n// DOWNSTREAM: \"Provider\" switch -> one \"Call <provider>\" HTTP node, or straight to the end for skip/noop.\nconst j = $json;\n// Caller has nothing to ask this time: pass straight through without a call or a Log row.\nif (j.noop) return { json: { ...j, provider: 'noop' } };\nconst cfg = j.model_cfg || {};\nconst attempt = j.retry ? Number(j.attempt || 1) + 1 : Number(j.attempt || 1);\nconst costSoFar = Number(j.cost_so_far || 0);\nconst cap = Number(j.cost_cap || 0);\nconst provider = String(cfg.provider || '').toLowerCase().trim();\nconst out = { ...j, attempt, retry: false, cost_so_far: costSoFar, router_cost: Number(j.router_cost || 0), provider };\n\nif (cap > 0 && costSoFar >= cap) {\n  return { json: { ...out, provider: 'skip', skip_reason: `cost cap reached (${costSoFar.toFixed(4)} >= ${cap})` } };\n}\n\nlet params = {};\ntry { params = cfg.params_json ? JSON.parse(cfg.params_json) : {}; } catch (e) { params = {}; }\n\nconst system = String(j.system || '') + '\\n\\nAnswer with one JSON object only. No prose, no code fences.';\nlet user = String(j.user || '');\nif (attempt > 1 && j.previous_error) {\n  user += `\\n\\nYour previous answer was rejected: ${j.previous_error}\\nReturn the corrected JSON only.`;\n}\nconst maxTokens = Number(j.max_tokens || 1000);\nconst schema = j.schema || null;\nlet req;\n\nif (provider === 'anthropic') {\n  const body = {\n    model: cfg.model,\n    max_tokens: maxTokens,\n    // Long, repeated context goes in system; cached so repeat calls are cheap.\n    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],\n    messages: [{ role: 'user', content: user }],\n  };\n  for (const [k, v] of Object.entries(params)) {\n    body[k] = k === 'output_config' ? { ...(body.output_config || {}), ...v } : v;\n  }\n  if (schema) body.output_config = { ...(body.output_config || {}), format: { type: 'json_schema', schema } };\n  req = { url: 'https://api.anthropic.com/v1/messages', body };\n} else if (provider === 'openai' || provider === 'openrouter') {\n  const body = {\n    model: cfg.model,\n    messages: [{ role: 'system', content: system }, { role: 'user', content: user }],\n    response_format: schema\n      ? { type: 'json_schema', json_schema: { name: 'output', strict: true, schema } }\n      : { type: 'json_object' },\n    ...params,\n  };\n  if (provider === 'openai') body.max_completion_tokens = maxTokens; else body.max_tokens = maxTokens;\n  req = {\n    url: provider === 'openai' ? 'https://api.openai.com/v1/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions',\n    body,\n  };\n} else if (provider === 'gemini') {\n  const body = {\n    systemInstruction: { parts: [{ text: system }] },\n    contents: [{ role: 'user', parts: [{ text: user }] }],\n    generationConfig: { maxOutputTokens: maxTokens, responseMimeType: 'application/json', ...(params.generationConfig || {}) },\n  };\n  req = { url: `https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent`, body };\n} else {\n  return { json: { ...out, provider: 'skip', skip_reason: `unknown provider \"${provider}\" in Models tab` } };\n}\n\nreturn { json: { ...out, req } };\n",
         "mode": "runOnceForEachItem"
       }
     },
     {
-      "id": "3dd9fb85-8757-58be-b905-5145387fe4b7",
+      "id": "0c097e04-021a-51ea-b9f1-1fdcbcdd59a9",
       "name": "Provider",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
       "position": [
-        440,
+        520,
         300
       ],
       "parameters": {
@@ -50,7 +50,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "ecb345dc-14c5-5ec0-8c9f-1587361c0797",
+                    "id": "rule-anthropic",
                     "leftValue": "={{ $json.provider }}",
                     "rightValue": "anthropic",
                     "operator": {
@@ -74,7 +74,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "9ce66f67-e0ca-5446-aeb4-d84cd537c92d",
+                    "id": "rule-openai",
                     "leftValue": "={{ $json.provider }}",
                     "rightValue": "openai",
                     "operator": {
@@ -98,7 +98,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "7f1ba874-3a54-564b-b73c-30087751415a",
+                    "id": "rule-openrouter",
                     "leftValue": "={{ $json.provider }}",
                     "rightValue": "openrouter",
                     "operator": {
@@ -122,7 +122,7 @@
                 },
                 "conditions": [
                   {
-                    "id": "2551922f-15db-5b29-a067-d801521014de",
+                    "id": "rule-gemini",
                     "leftValue": "={{ $json.provider }}",
                     "rightValue": "gemini",
                     "operator": {
@@ -135,6 +135,30 @@
               },
               "renameOutput": true,
               "outputKey": "gemini"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-noop",
+                    "leftValue": "={{ $json.provider }}",
+                    "rightValue": "noop",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "noop"
             }
           ]
         },
@@ -145,25 +169,25 @@
       }
     },
     {
-      "id": "db0c1339-0839-543a-a24e-acd6d4755303",
+      "id": "32031ff0-0a6a-5ade-93c9-1a01e1aa32c2",
       "name": "Call Anthropic",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        700,
-        60
+        780,
+        300
       ],
       "parameters": {
         "method": "POST",
         "url": "={{ $json.req.url }}",
+        "options": {
+          "timeout": 180000
+        },
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "anthropicApi",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($json.req.body) }}",
-        "options": {
-          "timeout": 180000
-        },
         "sendHeaders": true,
         "headerParameters": {
           "parameters": [
@@ -180,128 +204,127 @@
           "name": "Anthropic account"
         }
       },
-      "disabled": false,
+      "onError": "continueErrorOutput",
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "onError": "continueErrorOutput"
+      "waitBetweenTries": 5000
     },
     {
-      "id": "b7ebdd03-f649-5419-970e-879823f4295b",
+      "id": "b10c821a-c26f-57a2-b798-ddc1c1c6939b",
       "name": "Call OpenAI",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        700,
-        220
+        1040,
+        300
       ],
       "parameters": {
         "method": "POST",
         "url": "={{ $json.req.url }}",
+        "options": {
+          "timeout": 180000
+        },
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "openAiApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.req.body) }}",
-        "options": {
-          "timeout": 180000
-        }
+        "jsonBody": "={{ JSON.stringify($json.req.body) }}"
       },
+      "onError": "continueErrorOutput",
       "disabled": true,
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "onError": "continueErrorOutput"
+      "waitBetweenTries": 5000
     },
     {
-      "id": "d68f11eb-da88-54f1-9942-f6af756303cf",
+      "id": "7654795c-4ad9-5342-8c98-530e2eb849ae",
       "name": "Call OpenRouter",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        700,
-        380
+        1300,
+        300
       ],
       "parameters": {
         "method": "POST",
         "url": "={{ $json.req.url }}",
+        "options": {
+          "timeout": 180000
+        },
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "openRouterApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.req.body) }}",
-        "options": {
-          "timeout": 180000
-        }
+        "jsonBody": "={{ JSON.stringify($json.req.body) }}"
       },
+      "onError": "continueErrorOutput",
       "disabled": true,
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "onError": "continueErrorOutput"
+      "waitBetweenTries": 5000
     },
     {
-      "id": "64e15a87-4635-51e1-80f1-502c32adaf7c",
+      "id": "97f22cdf-5137-542d-90da-ddc3cb3d0fd6",
       "name": "Call Gemini",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        700,
-        540
+        1560,
+        300
       ],
       "parameters": {
         "method": "POST",
         "url": "={{ $json.req.url }}",
+        "options": {
+          "timeout": 180000
+        },
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "googlePalmApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.req.body) }}",
-        "options": {
-          "timeout": 180000
-        }
+        "jsonBody": "={{ JSON.stringify($json.req.body) }}"
       },
+      "onError": "continueErrorOutput",
       "disabled": true,
       "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "onError": "continueErrorOutput"
+      "waitBetweenTries": 5000
     },
     {
-      "id": "538c646a-2026-5075-963b-178424fb88f5",
+      "id": "8bd51896-f7bc-5999-b922-28d2c54782ad",
       "name": "Normalize",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        960,
+        1820,
         300
       ],
       "parameters": {
-        "jsCode": "// LLM Router: read any provider's response into one shape, compute cost, parse and check the JSON.\nconst ctx = $('Build request').item.json;\nconst cfg = ctx.model_cfg || {};\nconst r = $json;\nconst p = ctx.provider;\nlet text = '', inT = 0, outT = 0, cr = 0, cw = 0, error = '', errType = '';\n\nif (p === 'skip') {\n  error = ctx.skip_reason || 'skipped'; errType = 'skip';\n} else if (r.error) {\n  const e = r.error;\n  error = 'HTTP: ' + String(e.message || e.description || JSON.stringify(e)).slice(0, 500); errType = 'http';\n} else if (p === 'anthropic') {\n  text = (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('');\n  const u = r.usage || {};\n  inT = u.input_tokens || 0; outT = u.output_tokens || 0;\n  cr = u.cache_read_input_tokens || 0; cw = u.cache_creation_input_tokens || 0;\n  if (r.stop_reason === 'max_tokens') { error = 'answer cut off at max_tokens'; errType = 'invalid'; }\n  if (r.stop_reason === 'refusal') { error = 'model refused'; errType = 'refusal'; }\n} else if (p === 'openai' || p === 'openrouter') {\n  const c = (r.choices || [])[0] || {};\n  text = (c.message && c.message.content) || '';\n  const u = r.usage || {};\n  cr = (u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0;\n  inT = (u.prompt_tokens || 0) - cr; outT = u.completion_tokens || 0;\n  if (c.finish_reason === 'length') { error = 'answer cut off at max_tokens'; errType = 'invalid'; }\n} else if (p === 'gemini') {\n  const c = (r.candidates || [])[0] || {};\n  text = ((c.content && c.content.parts) || []).map(x => x.text || '').join('');\n  const u = r.usageMetadata || {};\n  cr = u.cachedContentTokenCount || 0;\n  inT = (u.promptTokenCount || 0) - cr; outT = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);\n  if (c.finishReason === 'MAX_TOKENS') { error = 'answer cut off at max_tokens'; errType = 'invalid'; }\n}\n\nconst price = k => Number(cfg[k] || 0);\nconst cost = (inT * price('input_usd_mtok') + outT * price('output_usd_mtok')\n  + cr * price('cache_read_usd_mtok') + cw * price('cache_write_usd_mtok')) / 1e6;\n\n// House style: no em dashes or middle dots in generated text.\ntext = text.replace(/\\s*—\\s*/g, ', ').replace(/\\s*·\\s*/g, ', ');\n\nlet data = null;\nif (!error) {\n  try {\n    let s = text.trim().replace(/^```(?:json)?\\s*/i, '').replace(/```\\s*$/, '');\n    const a = s.indexOf('{'), b = s.lastIndexOf('}');\n    if (a >= 0 && b > a) s = s.slice(a, b + 1);\n    data = JSON.parse(s);\n    const missing = (ctx.required || []).filter(f => data[f] === undefined || data[f] === null);\n    if (missing.length) { error = 'missing fields: ' + missing.join(', '); errType = 'invalid'; }\n  } catch (e) {\n    error = 'not valid JSON: ' + e.message; errType = 'invalid';\n  }\n}\n\nconst ok = !error;\nconst { req, ...rest } = ctx;\nreturn {\n  json: {\n    ...rest,\n    ok, data: ok ? data : null, text, error, error_type: errType,\n    model: `${p}:${cfg.model || ''}`,\n    usage: { input: inT, output: outT, cache_read: cr, cache_write: cw },\n    cost_usd: cost,\n    cost_so_far: Number(ctx.cost_so_far || 0) + cost,\n    router_cost: Number(ctx.router_cost || 0) + cost,\n    retry: !ok && errType === 'invalid' && Number(ctx.attempt) < 2,\n    previous_error: error,\n  },\n};\n",
+        "jsCode": "// WHY: Reads any provider's response into one shape, prices the call, removes banned characters and\n//      checks the JSON answer, so callers never handle provider differences.\n// UPSTREAM: \"Call <provider>\" HTTP nodes (success or error output) and the skip path of \"Provider\".\n// DOWNSTREAM: build_log_row.js (cost log), then the retry check.\nconst ctx = $('Build request').item.json;\nconst cfg = ctx.model_cfg || {};\nconst r = $json;\nconst p = ctx.provider;\nlet text = '', inT = 0, outT = 0, cr = 0, cw = 0, error = '', errType = '';\n\nif (p === 'skip') {\n  error = ctx.skip_reason || 'skipped'; errType = 'skip';\n} else if (r.error) {\n  const e = r.error;\n  error = 'HTTP: ' + String(e.message || e.description || JSON.stringify(e)).slice(0, 500); errType = 'http';\n} else if (p === 'anthropic') {\n  text = (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('');\n  const u = r.usage || {};\n  inT = u.input_tokens || 0; outT = u.output_tokens || 0;\n  cr = u.cache_read_input_tokens || 0; cw = u.cache_creation_input_tokens || 0;\n  if (r.stop_reason === 'max_tokens') { error = 'answer cut off at max_tokens'; errType = 'invalid'; }\n  if (r.stop_reason === 'refusal') { error = 'model refused'; errType = 'refusal'; }\n} else if (p === 'openai' || p === 'openrouter') {\n  const c = (r.choices || [])[0] || {};\n  text = (c.message && c.message.content) || '';\n  const u = r.usage || {};\n  cr = (u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0;\n  inT = (u.prompt_tokens || 0) - cr; outT = u.completion_tokens || 0;\n  if (c.finish_reason === 'length') { error = 'answer cut off at max_tokens'; errType = 'invalid'; }\n} else if (p === 'gemini') {\n  const c = (r.candidates || [])[0] || {};\n  text = ((c.content && c.content.parts) || []).map(x => x.text || '').join('');\n  const u = r.usageMetadata || {};\n  cr = u.cachedContentTokenCount || 0;\n  inT = (u.promptTokenCount || 0) - cr; outT = (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);\n  if (c.finishReason === 'MAX_TOKENS') { error = 'answer cut off at max_tokens'; errType = 'invalid'; }\n}\n\nconst price = k => Number(cfg[k] || 0);\nconst cost = (inT * price('input_usd_mtok') + outT * price('output_usd_mtok')\n  + cr * price('cache_read_usd_mtok') + cw * price('cache_write_usd_mtok')) / 1e6;\n\n// House style: no em dashes or middle dots in generated text.\ntext = text.replace(/\\s*—\\s*/g, ', ').replace(/\\s*·\\s*/g, ', ');\n\nlet data = null;\nif (!error) {\n  try {\n    let s = text.trim().replace(/^```(?:json)?\\s*/i, '').replace(/```\\s*$/, '');\n    const a = s.indexOf('{'), b = s.lastIndexOf('}');\n    if (a >= 0 && b > a) s = s.slice(a, b + 1);\n    data = JSON.parse(s);\n    const missing = ((ctx.schema || {}).required || []).filter(f => data[f] === undefined || data[f] === null);\n    if (missing.length) { error = 'missing fields: ' + missing.join(', '); errType = 'invalid'; }\n  } catch (e) {\n    error = 'not valid JSON: ' + e.message; errType = 'invalid';\n  }\n}\n\nconst ok = !error;\nconst { req, ...rest } = ctx;\nreturn {\n  json: {\n    ...rest,\n    ok, data: ok ? data : null, text, error, error_type: errType,\n    model: `${p}:${cfg.model || ''}`,\n    usage: { input: inT, output: outT, cache_read: cr, cache_write: cw },\n    cost_usd: cost,\n    cost_so_far: Number(ctx.cost_so_far || 0) + cost,\n    router_cost: Number(ctx.router_cost || 0) + cost,\n    retry: !ok && errType === 'invalid' && Number(ctx.attempt) < 2,\n    previous_error: error,\n  },\n};\n",
         "mode": "runOnceForEachItem"
       }
     },
     {
-      "id": "2ee1b558-4d53-5165-af16-0f97ccb59b78",
+      "id": "3e2386bc-5326-50f7-adbd-0a98962081e8",
       "name": "Log row",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1180,
+        2080,
         300
       ],
       "parameters": {
-        "jsCode": "// LLM Router: one row per model call for the Log tab.\nconst j = $json;\nreturn {\n  json: {\n    time: $now.toISO(),\n    workflow: j.workflow || '',\n    job_id: j.job_id || '',\n    step: (j.step || '') + (Number(j.attempt) > 1 ? ' (retry)' : ''),\n    model: j.model,\n    input_tokens: j.usage.input,\n    output_tokens: j.usage.output,\n    cost_usd: Number(j.cost_usd.toFixed(6)),\n    note: j.ok ? 'ok' : `${j.error_type}: ${j.error}`.slice(0, 300),\n    cache_read_tokens: j.usage.cache_read,\n    cache_write_tokens: j.usage.cache_write,\n  },\n};\n",
+        "jsCode": "// WHY: One row per model call in the Log tab, so every cent spent is traceable to a workflow, job and step.\n// UPSTREAM: normalize_provider_response.js.\n// DOWNSTREAM: \"Append to Log\" Google Sheets node.\nconst j = $json;\nreturn {\n  json: {\n    time: $now.toISO(),\n    workflow: j.workflow || '',\n    job_id: j.job_id || '',\n    step: (j.step || '') + (Number(j.attempt) > 1 ? ' (retry)' : ''),\n    model: j.model,\n    input_tokens: j.usage.input,\n    output_tokens: j.usage.output,\n    cost_usd: Number(j.cost_usd.toFixed(6)),\n    note: j.ok ? 'ok' : `${j.error_type}: ${j.error}`.slice(0, 300),\n    cache_read_tokens: j.usage.cache_read,\n    cache_write_tokens: j.usage.cache_write,\n  },\n};\n",
         "mode": "runOnceForEachItem"
       }
     },
     {
-      "id": "3bdd5379-d434-5577-b345-84929fe6c3b5",
+      "id": "23f8d331-ac31-54dd-bde1-99d1b738d154",
       "name": "Append to Log",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
       "position": [
-        1400,
+        2340,
         300
       ],
       "parameters": {
@@ -335,26 +358,26 @@
       "onError": "continueRegularOutput"
     },
     {
-      "id": "bc92009b-e3c4-5536-95b2-4cd2555aca89",
+      "id": "9324e136-c5b7-5426-b7f2-c0bd494f369e",
       "name": "Restore",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1620,
+        2600,
         300
       ],
       "parameters": {
-        "jsCode": "// LLM Router: the Sheets append replaced the item; bring back the call result.\nreturn { json: $('Normalize').item.json };\n",
+        "jsCode": "// WHY: The Sheets append replaces the item with the written row; this brings back the call result.\n// UPSTREAM: \"Append to Log\". DOWNSTREAM: \"Retry?\" (one retry on invalid JSON) or return_result_to_caller.js.\nreturn { json: $('Normalize').item.json };\n",
         "mode": "runOnceForEachItem"
       }
     },
     {
-      "id": "6d703759-78cb-5d6f-83b4-ad797b079c8d",
+      "id": "f6b5c68a-931d-5f79-97ac-4ca97cba7e39",
       "name": "Retry?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1840,
+        2860,
         300
       ],
       "parameters": {
@@ -367,7 +390,7 @@
           },
           "conditions": [
             {
-              "id": "1440415c-50e1-544a-a839-6e6a263a8e83",
+              "id": "21373642-8013-5cfc-85d0-7dc0cbbaf952",
               "leftValue": "={{ $json.retry }}",
               "rightValue": "",
               "operator": {
@@ -383,16 +406,16 @@
       }
     },
     {
-      "id": "23304b11-2a4b-5668-a12e-06d04fa22e3c",
+      "id": "2ad8e9ac-b25a-550a-8f4c-142b45442963",
       "name": "Return",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2060,
-        400
+        3120,
+        300
       ],
       "parameters": {
-        "jsCode": "// LLM Router: hand back the caller's fields plus one `llm` object. Heavy prompt fields are dropped.\nconst j = $json;\nconst {\n  system, user, schema, model_cfg, previous_error, retry, text, usage, ok, data, error, error_type,\n  model, attempt, cost_usd, router_cost, provider, skip_reason, required, max_tokens, ...rest\n} = j;\nreturn {\n  json: {\n    ...rest,\n    llm: {\n      ok, data, error, error_type, model, attempts: attempt,\n      cost_usd: Number(router_cost.toFixed(6)),\n      raw_text: ok ? '' : String(text || '').slice(0, 2000),\n    },\n  },\n};\n",
+        "jsCode": "// WHY: Hands back the caller's own fields plus one `llm` object, and drops the heavy prompt fields.\n// UPSTREAM: \"Retry?\" false branch, or \"Provider\" for noop items. DOWNSTREAM: the calling workflow.\nconst j = $json;\nconst {\n  system, user, schema, model_cfg, previous_error, retry, text, usage, ok, data, error, error_type,\n  model, attempt, cost_usd, router_cost, provider, skip_reason, max_tokens, noop, req, ...rest\n} = j;\nif (provider === 'noop') {\n  return { json: { ...rest, llm: { ok: false, data: null, error: 'no call needed', error_type: 'noop', cost_usd: 0 } } };\n}\nreturn {\n  json: {\n    ...rest,\n    llm: {\n      ok, data, error, error_type, model, attempts: attempt,\n      cost_usd: Number(router_cost.toFixed(6)),\n      raw_text: ok ? '' : String(text || '').slice(0, 2000),\n    },\n  },\n};\n",
         "mode": "runOnceForEachItem"
       }
     }
@@ -446,6 +469,13 @@
         [
           {
             "node": "Call Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return",
             "type": "main",
             "index": 0
           }
@@ -596,6 +626,8 @@
   },
   "settings": {
     "executionOrder": "v1",
-    "callerPolicy": "workflowsFromSameOwner"
+    "timezone": "Europe/Vienna",
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "yqKNyfMsUHMuJVAF"
   }
 }

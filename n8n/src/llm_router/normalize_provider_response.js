@@ -1,4 +1,7 @@
-// LLM Router: read any provider's response into one shape, compute cost, parse and check the JSON.
+// WHY: Reads any provider's response into one shape, prices the call, removes banned characters and
+//      checks the JSON answer, so callers never handle provider differences.
+// UPSTREAM: "Call <provider>" HTTP nodes (success or error output) and the skip path of "Provider".
+// DOWNSTREAM: build_log_row.js (cost log), then the retry check.
 const ctx = $('Build request').item.json;
 const cfg = ctx.model_cfg || {};
 const r = $json;
@@ -47,7 +50,7 @@ if (!error) {
     const a = s.indexOf('{'), b = s.lastIndexOf('}');
     if (a >= 0 && b > a) s = s.slice(a, b + 1);
     data = JSON.parse(s);
-    const missing = (ctx.required || []).filter(f => data[f] === undefined || data[f] === null);
+    const missing = ((ctx.schema || {}).required || []).filter(f => data[f] === undefined || data[f] === null);
     if (missing.length) { error = 'missing fields: ' + missing.join(', '); errType = 'invalid'; }
   } catch (e) {
     error = 'not valid JSON: ' + e.message; errType = 'invalid';

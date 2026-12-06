@@ -1,4 +1,6 @@
-// LLM Router: one row per model call for the Log tab.
+// WHY: One row per model call in the Log tab, so every cent spent is traceable to a workflow, job and step.
+// UPSTREAM: normalize_provider_response.js.
+// DOWNSTREAM: "Append to Log" Google Sheets node.
 const j = $json;
 return {
   json: {

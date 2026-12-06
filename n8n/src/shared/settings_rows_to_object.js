@@ -1,0 +1,12 @@
+// WHY: Every workflow starts by reading the Settings tab; this turns its key/value rows into one object
+//      and stops the run (returns no items) when paused = TRUE.
+// UPSTREAM: "Read Settings" Google Sheets node. DOWNSTREAM: the rest of the workflow (reads `settings`).
+// @include shared/settings_rows.js
+const s = settingsFromRows($input.all());
+// Why: Sheet cells hold booleans as the text TRUE/FALSE.
+const truthy = v => String(v).trim().toUpperCase() === 'TRUE';
+s.paused = truthy(s.paused);
+s.dry_run = truthy(s.dry_run);
+for (const k of ['daily_cap', 'fit_floor', 'cost_cap_per_app']) s[k] = Number(s[k]);
+if (s.paused) return [];
+return [{ json: { settings: s } }];

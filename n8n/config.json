@@ -36,7 +36,10 @@
     }
   },
   "workflows": {
+    "error_handler": "yqKNyfMsUHMuJVAF",
     "llm_router": "1psH7vjx9auOeKvc",
+    "process_job": "EJksHfeZLodBrUOG",
+    "job_agent": "6Yn6O0Ajp9kuPZJY",
     "smoke_test": ""
   }
 }

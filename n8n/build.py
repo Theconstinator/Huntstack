@@ -1,214 +1,221 @@
 #!/usr/bin/env python3
-"""Build n8n workflow JSON from n8n/src/*.js and n8n/config.json.
+"""Build every Huntstack n8n workflow as JSON.
+
+WHY: Workflows are defined here as readable Python, with Code node bodies in n8n/src/, so changes can be
+     reviewed and diffed. Never hand-edit n8n/workflows/*.json; change the source and rebuild.
+UPSTREAM: n8n/workflow_building_blocks.py (node builders), n8n/config.json (ids), n8n/src/ (code, prompts).
+DOWNSTREAM: n8n/workflows/*.json, uploaded to n8n Cloud.
 
 Usage: python3 n8n/build.py
-Writes n8n/workflows/*.json. Code nodes live in src/ as real .js files so they can be read and diffed.
-Provider HTTP nodes whose credential id is empty in config.json are written disabled.
 """
-import json
-import pathlib
-import uuid
+from workflow_building_blocks import CFG, ROOT, Workflow, has_cred
 
-ROOT = pathlib.Path(__file__).resolve().parent
-SRC = ROOT / "src"
 OUT = ROOT / "workflows"
-CFG = json.loads((ROOT / "config.json").read_text())
+GOOGLE_API = "https://www.googleapis.com"
+GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
+BROWSER = {"User-Agent": "Mozilla/5.0 (Macintosh; personal job search agent)", "Accept-Language": "de-AT,de;q=0.9,en;q=0.8"}
 
 
-def js(path):
-    return (SRC / path).read_text()
-
-
-def nid(name):
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, "huntstack/" + name))
-
-
-def cred(kind):
-    c = CFG["credentials"][kind]
-    return {kind: {"id": c["id"], "name": c["name"]}} if c["id"] else None
-
-
-def has_cred(kind):
-    return bool(CFG["credentials"][kind]["id"])
-
-
-def node(name, type_, version, pos, params, **extra):
-    n = {
-        "id": nid(name),
-        "name": name,
-        "type": type_,
-        "typeVersion": version,
-        "position": list(pos),
-        "parameters": params,
-    }
-    n.update({k: v for k, v in extra.items() if v is not None})
-    return n
-
-
-def code(name, pos, path, per_item=False, **extra):
-    p = {"jsCode": js(path)}
-    if per_item:
-        p["mode"] = "runOnceForEachItem"
-    return node(name, "n8n-nodes-base.code", 2, pos, p, **extra)
-
-
-def sheet_read(name, pos, tab, **extra):
-    return node(
-        name, "n8n-nodes-base.googleSheets", 4.5, pos,
-        {
-            "operation": "read",
-            "documentId": {"__rl": True, "value": CFG["sheet_id"], "mode": "id"},
-            "sheetName": {"__rl": True, "value": tab, "mode": "name"},
-            "options": {},
-        },
-        credentials=cred("googleSheetsOAuth2Api"), **extra,
-    )
-
-
-def sheet_append(name, pos, tab, **extra):
-    return node(
-        name, "n8n-nodes-base.googleSheets", 4.5, pos,
-        {
-            "operation": "append",
-            "documentId": {"__rl": True, "value": CFG["sheet_id"], "mode": "id"},
-            "sheetName": {"__rl": True, "value": tab, "mode": "name"},
-            "columns": {"mappingMode": "autoMapInputData", "value": {}, "matchingColumns": [], "schema": []},
-            "options": {"handlingExtraData": "ignoreIt"},
-        },
-        credentials=cred("googleSheetsOAuth2Api"), **extra,
-    )
-
-
-def http_llm(name, pos, cred_kind, headers=None):
-    params = {
-        "method": "POST",
-        "url": "={{ $json.req.url }}",
-        "authentication": "predefinedCredentialType",
-        "nodeCredentialType": cred_kind,
-        "sendBody": True,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.req.body) }}",
-        "options": {"timeout": 180000},
-    }
-    if headers:
-        params["sendHeaders"] = True
-        params["headerParameters"] = {"parameters": [{"name": k, "value": v} for k, v in headers.items()]}
-    return node(
-        name, "n8n-nodes-base.httpRequest", 4.2, pos, params,
-        credentials=cred(cred_kind),
-        disabled=not has_cred(cred_kind),
-        retryOnFail=True, maxTries=3, waitBetweenTries=5000,
-        onError="continueErrorOutput",
-    )
-
-
-def link(conns, src, dst, out=0, inp=0):
-    outs = conns.setdefault(src, {"main": []})["main"]
-    while len(outs) <= out:
-        outs.append([])
-    outs[out].append({"node": dst, "type": "main", "index": inp})
-
-
-def switch_rule(key):
-    return {
-        "conditions": {
-            "options": {"caseSensitive": True, "leftValue": "", "typeValidation": "strict", "version": 2},
-            "conditions": [{
-                "id": nid("rule-" + key),
-                "leftValue": "={{ $json.provider }}",
-                "rightValue": key,
-                "operator": {"type": "string", "operation": "equals"},
-            }],
-            "combinator": "and",
-        },
-        "renameOutput": True,
-        "outputKey": key,
-    }
-
-
-PROVIDERS = [
-    ("anthropic", "Anthropic", "anthropicApi", {"anthropic-version": "2023-06-01"}),
-    ("openai", "OpenAI", "openAiApi", None),
-    ("openrouter", "OpenRouter", "openRouterApi", None),
-    ("gemini", "Gemini", "googlePalmApi", None),
-]
+def on_error_alert():
+    """Why: every workflow reports crashes through the Error handler workflow once it exists."""
+    wid = CFG["workflows"].get("error_handler")
+    return {"errorWorkflow": wid} if wid else {}
 
 
 def llm_router():
-    nodes = [
-        node("Start", "n8n-nodes-base.executeWorkflowTrigger", 1.1, (0, 300), {"inputSource": "passthrough"}),
-        code("Build request", (220, 300), "router/build_request.js", per_item=True),
-        node("Provider", "n8n-nodes-base.switch", 3.2, (440, 300), {
-            "rules": {"values": [switch_rule(p[0]) for p in PROVIDERS]},
-            "options": {"fallbackOutput": "extra", "renameFallbackOutput": "skip"},
-        }),
-    ]
-    conns = {}
-    link(conns, "Start", "Build request")
-    link(conns, "Build request", "Provider")
-    for i, (key, label, kind, headers) in enumerate(PROVIDERS):
-        name = f"Call {label}"
-        nodes.append(http_llm(name, (700, 60 + i * 160), kind, headers))
-        link(conns, "Provider", name, out=i)
-        link(conns, name, "Normalize", out=0)  # success
-        link(conns, name, "Normalize", out=1)  # error output
-    link(conns, "Provider", "Normalize", out=len(PROVIDERS))  # skip / unknown provider
-    nodes += [
-        code("Normalize", (960, 300), "router/normalize.js", per_item=True),
-        code("Log row", (1180, 300), "router/log_row.js", per_item=True),
-        sheet_append("Append to Log", (1400, 300), "Log", onError="continueRegularOutput"),
-        code("Restore", (1620, 300), "router/restore.js", per_item=True),
-        node("Retry?", "n8n-nodes-base.if", 2.2, (1840, 300), {
-            "conditions": {
-                "options": {"caseSensitive": True, "leftValue": "", "typeValidation": "loose", "version": 2},
-                "conditions": [{
-                    "id": nid("retry-cond"),
-                    "leftValue": "={{ $json.retry }}",
-                    "rightValue": "",
-                    "operator": {"type": "boolean", "operation": "true", "singleValue": True},
-                }],
-                "combinator": "and",
-            },
-            "options": {},
-        }),
-        code("Return", (2060, 400), "router/return.js", per_item=True),
-    ]
-    link(conns, "Normalize", "Log row")
-    link(conns, "Log row", "Append to Log")
-    link(conns, "Append to Log", "Restore")
-    link(conns, "Restore", "Retry?")
-    link(conns, "Retry?", "Build request", out=0)
-    link(conns, "Retry?", "Return", out=1)
-    return {
-        "name": "LLM Router",
-        "nodes": nodes,
-        "connections": conns,
-        "settings": {"executionOrder": "v1", "callerPolicy": "workflowsFromSameOwner"},
-    }
+    """Provider-neutral model calls: build request, call provider, normalize, log, retry once, return."""
+    w = Workflow("LLM Router", {"callerPolicy": "workflowsFromSameOwner", **on_error_alert()})
+    providers = [("anthropic", "Anthropic", "anthropicApi", {"anthropic-version": "2023-06-01"}),
+                 ("openai", "OpenAI", "openAiApi", None), ("openrouter", "OpenRouter", "openRouterApi", None),
+                 ("gemini", "Gemini", "googlePalmApi", None)]
+    w.start()
+    w.code("Build request", "llm_router/build_provider_request.js", per_item=True)
+    def rule(key):
+        """Why: one Switch rule that routes items whose provider equals `key` to a named output."""
+        return {"conditions": {
+            "options": {"caseSensitive": True, "leftValue": "", "typeValidation": "strict", "version": 2},
+            "conditions": [{"id": f"rule-{key}", "leftValue": "={{ $json.provider }}", "rightValue": key,
+                            "operator": {"type": "string", "operation": "equals"}}], "combinator": "and"},
+            "renameOutput": True, "outputKey": key}
+    w.add("Provider", "n8n-nodes-base.switch", 3.2, {
+        "rules": {"values": [rule(p[0]) for p in providers] + [rule("noop")]},
+        "options": {"fallbackOutput": "extra", "renameFallbackOutput": "skip"}})
+    w.chain("Start", "Build request", "Provider")
+    for i, (_, label, kind, headers) in enumerate(providers):
+        name = w.http(f"Call {label}", "POST", "={{ $json.req.url }}", cred_kind=kind,
+                      body_expr="={{ JSON.stringify($json.req.body) }}", headers=headers,
+                      disabled=None if has_cred(kind) else True, retryOnFail=True, maxTries=3, waitBetweenTries=5000)
+        w.link("Provider", name, out=i)
+        w.link(name, "Normalize", out=0)
+        w.link(name, "Normalize", out=1)
+    w.code("Normalize", "llm_router/normalize_provider_response.js", per_item=True)
+    w.code("Log row", "llm_router/build_log_row.js", per_item=True)
+    w.sheet_write("Append to Log", "Log", onError="continueRegularOutput")
+    w.code("Restore", "llm_router/restore_call_result.js", per_item=True)
+    w.is_true("Retry?", "$json.retry")
+    w.code("Return", "llm_router/return_result_to_caller.js", per_item=True)
+    w.link("Provider", "Return", out=len(providers))        # noop
+    w.link("Provider", "Normalize", out=len(providers) + 1)  # skip / unknown provider
+    w.chain("Normalize", "Log row", "Append to Log", "Restore", "Retry?")
+    w.link("Retry?", "Build request", out=0)
+    w.link("Retry?", "Return", out=1)
+    return w
+
+
+def job_agent():
+    """Daily run: settings, scout, filter, score, select, then one sub-workflow run per selected job, report."""
+    w = Workflow("Job Agent v0", on_error_alert())
+    w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
+    w.add("Weekdays 08:00", "n8n-nodes-base.scheduleTrigger", 1.2,
+          {"rule": {"interval": [{"field": "cronExpression", "expression": "0 8 * * 1-5"}]}}, disabled=True)
+    w.sheet_read("Read Settings", "Settings")
+    w.code("Settings object", "shared/settings_rows_to_object.js")
+    reads = [w.sheet_read(f"Read {tab}", tab, executeOnce=True, alwaysOutputData=True)
+             for tab in ["Models", "Profile", "Sources", "Applications", "Apply manually", "Companies"]]
+    w.http("Fetch fact bank", "GET",
+           f"={GOOGLE_API}/drive/v3/files/{{{{ $('Settings object').first().json.settings.fact_bank_doc }}}}/export?mimeType=text/plain",
+           cred_kind="googleDriveOAuth2Api", response="text", on_error="stopWorkflow", executeOnce=True)
+    w.code("Load run context", "job_agent/load_run_context.js")
+    w.code("List active sources", "job_agent/list_active_sources.js")
+    w.http("Fetch source pages", "GET", "={{ $json.source_url }}", headers=BROWSER, response="text",
+           batch_interval_ms=2000, on_error="continueRegularOutput")
+    w.code("Parse job listings", "job_agent/parse_job_listings.js")
+    w.call_workflow("LLM Router (extract jobs)", "llm_router", per_item=True)
+    w.code("Normalize and filter jobs", "job_agent/normalize_and_filter_jobs.js")
+    w.is_true("Any new jobs?", "$json.noop !== true")
+    w.http("Fetch job pages", "GET", "={{ $json.job.url }}", headers=BROWSER, response="text",
+           batch_interval_ms=1000, on_error="continueRegularOutput")
+    w.code("Extract job descriptions", "job_agent/extract_job_descriptions.js", per_item=True)
+    w.call_workflow("LLM Router (score)", "llm_router", per_item=True)
+    w.code("Select jobs to apply", "job_agent/select_jobs_to_apply.js")
+    w.is_true("Any selected?", "$json.noop !== true")
+    w.add("Loop over jobs", "n8n-nodes-base.splitInBatches", 3, {"batchSize": 1, "options": {}})
+    w.call_workflow("Process one job", "process_job", onError="continueRegularOutput")
+    w.code("Build run report", "job_agent/build_run_report.js")
+    w.http("Send run report", "POST", f"{GMAIL_API}/messages/send", cred_kind="gmailOAuth2",
+           body_expr="={{ JSON.stringify({ raw: $json.raw }) }}", on_error="stopWorkflow")
+
+    w.link("Run manually", "Read Settings")
+    w.link("Weekdays 08:00", "Read Settings")
+    w.chain("Read Settings", "Settings object", *reads, "Fetch fact bank", "Load run context", "List active sources",
+            "Fetch source pages", "Parse job listings", "LLM Router (extract jobs)", "Normalize and filter jobs",
+            "Any new jobs?")
+    w.link("Any new jobs?", "Fetch job pages", out=0)
+    w.link("Any new jobs?", "Build run report", out=1)
+    w.chain("Fetch job pages", "Extract job descriptions", "LLM Router (score)", "Select jobs to apply", "Any selected?")
+    w.link("Any selected?", "Loop over jobs", out=0)
+    w.link("Any selected?", "Build run report", out=1)
+    w.link("Loop over jobs", "Build run report", out=0)  # done
+    w.link("Loop over jobs", "Process one job", out=1)   # next job
+    w.link("Process one job", "Loop over jobs")
+    w.link("Build run report", "Send run report")
+    return w
+
+
+def process_job():
+    """One job: idempotency check, tailor, critic, optional revision and recheck, render CV, apply or list."""
+    w = Workflow("Process one job", {"callerPolicy": "workflowsFromSameOwner", **on_error_alert()})
+    w.start()
+    w.sheet_read("Look up job in Applications", "Applications", filter_id_expr="={{ $json.job.id }}",
+                 alwaysOutputData=True)
+    w.code("Build tailor call", "process_job/build_tailor_call.js")
+    w.call_workflow("LLM Router (tailor)", "llm_router", per_item=True)
+    w.code("Build critic call", "process_job/build_critic_call.js", per_item=True)
+    w.call_workflow("LLM Router (critic)", "llm_router", per_item=True)
+    w.code("Build revision call", "process_job/build_revision_call.js", per_item=True)
+    w.call_workflow("LLM Router (revise)", "llm_router", per_item=True)
+    w.code("Build recheck call", "process_job/build_recheck_call.js", per_item=True)
+    w.call_workflow("LLM Router (recheck)", "llm_router", per_item=True)
+    w.code("Decide final version", "process_job/decide_final_version.js", per_item=True)
+    w.is_true("Ready to render?", "$json.ready")
+    w.http("Copy CV template", "POST", f"={GOOGLE_API}/drive/v3/files/{{{{ $json.template_id }}}}/copy?supportsAllDrives=true",
+           cred_kind="googleDriveOAuth2Api",
+           body_expr="={{ JSON.stringify({ name: $json.file_name, parents: [$json.ctx.settings.applications_folder] }) }}")
+    w.code("Build placeholder replacements", "process_job/build_placeholder_replacements.js", per_item=True)
+    w.http("Fill CV placeholders", "POST", "=https://docs.googleapis.com/v1/documents/{{ $json.doc_id }}:batchUpdate",
+           cred_kind="googleDocsOAuth2Api", body_expr="={{ JSON.stringify($json.body) }}")
+    w.http("Export CV as PDF", "GET",
+           f"={GOOGLE_API}/drive/v3/files/{{{{ $('Build placeholder replacements').item.json.doc_id }}}}/export?mimeType=application/pdf",
+           cred_kind="googleDriveOAuth2Api", response="file")
+    w.code("Name PDF and check company", "process_job/name_pdf_and_check_company.js", per_item=True,
+           onError="continueErrorOutput")
+    w.is_true("Already applied?", "$json.state.duplicate === true")
+    w.is_true("Apply by email?", "!!$json.job.apply_email")
+    w.code("Build application email", "process_job/build_application_email.js", per_item=True)
+    w.is_true("Dry run?", "$('Decide final version').item.json.ctx.settings.dry_run === true")
+    w.http("Create Gmail draft", "POST", f"{GMAIL_API}/drafts", cred_kind="gmailOAuth2",
+           body_expr="={{ JSON.stringify($json.draft_body) }}")
+    w.http("Send application email", "POST", f"{GMAIL_API}/messages/send", cred_kind="gmailOAuth2",
+           body_expr="={{ JSON.stringify({ raw: $json.raw }) }}")
+    w.code("Build application row", "process_job/build_application_row.js", per_item=True)
+    w.sheet_write("Append to Applications", "Applications", onError="continueRegularOutput")
+    w.code("Build company row", "process_job/build_company_row.js", per_item=True)
+    w.sheet_write("Update Companies", "Companies", match_column="company", onError="continueRegularOutput")
+    w.code("Build manual row", "process_job/build_manual_row.js", per_item=True)
+    w.sheet_write("Append to Apply manually", "Apply manually", onError="continueRegularOutput")
+    w.code("Build parked rows", "process_job/build_parked_rows.js")
+    w.code("Pick parked manual row", "process_job/pick_parked_manual_row.js", per_item=True)
+    w.sheet_write("Append parked to Apply manually", "Apply manually", onError="continueRegularOutput")
+    w.code("Pick parked application row", "process_job/pick_parked_application_row.js", per_item=True)
+    w.sheet_write("Append parked to Applications", "Applications", onError="continueRegularOutput")
+    w.code("Return job summary", "process_job/return_job_summary.js")
+
+    w.chain("Start", "Look up job in Applications", "Build tailor call", "LLM Router (tailor)", "Build critic call",
+            "LLM Router (critic)", "Build revision call", "LLM Router (revise)", "Build recheck call",
+            "LLM Router (recheck)", "Decide final version", "Ready to render?")
+    w.link("Ready to render?", "Copy CV template", out=0)
+    w.link("Ready to render?", "Already applied?", out=1)
+    w.link("Already applied?", "Return job summary", out=0)
+    w.link("Already applied?", "Build parked rows", out=1)
+    w.chain("Copy CV template", "Build placeholder replacements", "Fill CV placeholders", "Export CV as PDF",
+            "Name PDF and check company", "Apply by email?")
+    for failing in ["Copy CV template", "Fill CV placeholders", "Export CV as PDF", "Name PDF and check company",
+                    "Create Gmail draft", "Send application email"]:
+        w.link(failing, "Build parked rows", out=1)
+    w.link("Apply by email?", "Build application email", out=0)
+    w.link("Apply by email?", "Build manual row", out=1)
+    w.link("Build application email", "Dry run?")
+    w.link("Dry run?", "Create Gmail draft", out=0)
+    w.link("Dry run?", "Send application email", out=1)
+    w.link("Create Gmail draft", "Build application row")
+    w.link("Send application email", "Build application row")
+    w.chain("Build application row", "Append to Applications", "Build company row", "Update Companies", "Return job summary")
+    w.chain("Build manual row", "Append to Apply manually", "Return job summary")
+    w.chain("Build parked rows", "Pick parked manual row", "Append parked to Apply manually",
+            "Pick parked application row", "Append parked to Applications", "Return job summary")
+    return w
+
+
+def error_handler():
+    """Emails the workflow name, node and error whenever another Huntstack workflow crashes."""
+    w = Workflow("Error handler")
+    w.add("Error Trigger", "n8n-nodes-base.errorTrigger", 1, {})
+    w.sheet_read("Read Settings", "Settings")
+    w.code("Build error alert email", "error_handler/build_error_alert_email.js")
+    w.http("Send error alert", "POST", f"{GMAIL_API}/messages/send", cred_kind="gmailOAuth2",
+           body_expr="={{ JSON.stringify({ raw: $json.raw }) }}", on_error="stopWorkflow")
+    w.chain("Error Trigger", "Read Settings", "Build error alert email", "Send error alert")
+    return w
 
 
 def smoke_test():
-    nodes = [
-        node("Run test", "n8n-nodes-base.manualTrigger", 1, (0, 300), {}),
-        sheet_read("Read Settings", (220, 300), "Settings"),
-        code("Settings object", (440, 300), "shared_settings.js"),
-        sheet_read("Read Models", (660, 300), "Models", executeOnce=True),
-        code("Build calls", (880, 300), "smoke/calls.js"),
-        node("LLM Router", "n8n-nodes-base.executeWorkflow", 1.2, (1100, 300), {
-            "workflowId": {"__rl": True, "value": CFG["workflows"]["llm_router"], "mode": "id"},
-            "options": {"waitForSubWorkflow": True},
-        }),
-    ]
-    conns = {}
-    for a, b in [("Run test", "Read Settings"), ("Read Settings", "Settings object"),
-                 ("Settings object", "Read Models"), ("Read Models", "Build calls"),
-                 ("Build calls", "LLM Router")]:
-        link(conns, a, b)
-    return {"name": "Smoke test", "nodes": nodes, "connections": conns, "settings": {"executionOrder": "v1"}}
+    """Setup check: Sheets access plus one call per model role through the LLM Router."""
+    w = Workflow("Smoke test")
+    w.add("Run test", "n8n-nodes-base.manualTrigger", 1, {})
+    w.sheet_read("Read Settings", "Settings")
+    w.code("Settings object", "shared/settings_rows_to_object.js")
+    w.sheet_read("Read Models", "Models", executeOnce=True)
+    w.code("Build calls", "smoke_test/build_test_calls.js")
+    w.call_workflow("LLM Router", "llm_router", per_item=True)
+    w.chain("Run test", "Read Settings", "Settings object", "Read Models", "Build calls", "LLM Router")
+    return w
 
 
 if __name__ == "__main__":
+    import json
     OUT.mkdir(exist_ok=True)
-    for fname, wf in [("llm-router.json", llm_router()), ("smoke-test.json", smoke_test())]:
-        (OUT / fname).write_text(json.dumps(wf, indent=2, ensure_ascii=False) + "\n")
+    for fname, build in [("llm-router.json", llm_router), ("job-agent-v0.json", job_agent),
+                         ("process-one-job.json", process_job), ("error-handler.json", error_handler),
+                         ("smoke-test.json", smoke_test)]:
+        (OUT / fname).write_text(json.dumps(build().json(), indent=2, ensure_ascii=False) + "\n")
         print("wrote", OUT / fname)
