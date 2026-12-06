@@ -17,3 +17,5 @@ n8n/exports/
 *.docx
 *.odt
 *.rtf
+
+.claude/settings.local.json
