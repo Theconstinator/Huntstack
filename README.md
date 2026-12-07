@@ -86,6 +86,8 @@ Rebuild after editing anything in `src/` or `config.json`:
 python3 n8n/build.py
 ```
 
+The build fails, naming the file and line, if a Code node body uses a global the n8n Cloud sandbox lacks (see `SANDBOX_MISSING_GLOBALS` in `n8n/workflow_building_blocks.py`); `//` comment lines are ignored.
+
 ## Operating
 
 - **Pause everything:** set `paused` to `TRUE` in the `Settings` tab. Every workflow checks it first.

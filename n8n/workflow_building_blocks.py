@@ -24,11 +24,31 @@ PROMPTS = {
 }
 
 
-def js(path):
-    """Why: Code nodes cannot import modules, so `// @include shared/x.js` lines are inlined at build time."""
+# Why: the n8n Cloud Code-node sandbox lacks these globals (a live run crashed on `new URL`), so the build rejects them
+#      instead of letting a workflow fail in production; use the string helpers in shared/url_parts.js etc. instead.
+SANDBOX_MISSING_GLOBALS = re.compile(
+    r"new URL\(|\bURL\.|\bURLSearchParams\b|\bTextEncoder\b|\bTextDecoder\b|\batob\(|\bbtoa\(|"
+    r"\bstructuredClone\(|\bfetch\(|\bsetTimeout\(|\bsetInterval\(|\brequire\(")
+
+
+def check_sandbox_globals(body, name):
+    """Why: fails the build, naming file and line, when a Code node body uses a global the n8n Cloud sandbox lacks (`//` lines are skipped)."""
+    for n, line in enumerate(body.splitlines(), 1):
+        m = SANDBOX_MISSING_GLOBALS.search(line)
+        if m and not line.strip().startswith("//"):
+            raise ValueError(f"{name}:{n}: `{m.group(0)}` is not available in the n8n Cloud Code sandbox")
+
+
+def js_source(path):
+    """Why: the file with `// @include shared/x.js` lines inlined, before prompts are substituted. Each file is sandbox-scanned on its own text, so errors carry its own line numbers and prompt prose is never read."""
     text = (SRC / path).read_text()
-    text = re.sub(r"^// @include (\S+)\s*$", lambda m: js(m.group(1)), text, flags=re.M)
-    text = text.replace("__SHEET_ID__", CFG["sheet_id"])
+    check_sandbox_globals(text, f"src/{path}")
+    return re.sub(r"^// @include (\S+)\s*$", lambda m: js_source(m.group(1)), text, flags=re.M)
+
+
+def js(path):
+    """Why: Code nodes cannot import modules, so includes are inlined at build time, then the sheet id and prompts are filled in."""
+    text = js_source(path).replace("__SHEET_ID__", CFG["sheet_id"])
     for token, prompt in PROMPTS.items():
         text = text.replace(token, json.dumps((SRC / prompt).read_text()))
     return text
