@@ -1,7 +1,7 @@
 // WHY: Nodes on a branch that did not run cannot be read in n8n (it throws); these helpers treat them as empty.
 // UPSTREAM: none (pure functions over the $ node accessor). DOWNSTREAM: job_agent/build_run_report.js,
 //           job_agent/load_run_context.js, process_job/return_job_summary.js, inbox_triage/plan_triage_actions.js,
-//           evening_summary/plan_evening_summary.js.
+//           evening_summary/plan_evening_summary.js, setup/fan_out_cvs.js, setup/plan_fact_bank_settings.js.
 
 // Why: true only if the named node ran in this execution.
 function nodeRan(name) {

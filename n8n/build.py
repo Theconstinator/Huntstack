@@ -3,17 +3,30 @@
 
 WHY: Workflows are defined here as readable Python, with Code node bodies in n8n/src/, so changes can be
      reviewed and diffed. Never hand-edit n8n/workflows/*.json; change the source and rebuild.
-UPSTREAM: n8n/workflow_building_blocks.py (node builders), n8n/config.json (ids, schedules_enabled), n8n/src/ (code, prompts).
+UPSTREAM: n8n/workflow_building_blocks.py (node builders), n8n/config.json and n8n/config.local.json (ids, schedules_enabled), n8n/src/ (code, prompts).
 DOWNSTREAM: n8n/workflows/*.json, uploaded to n8n Cloud.
 
 Usage: python3 n8n/build.py
 """
+import json
+import re
+
 from workflow_building_blocks import CFG, ROOT, Workflow, has_cred, switch_rule
 
 OUT = ROOT / "workflows"
 GOOGLE_API = "https://www.googleapis.com"
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
+SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets"
+DOCS_API = "https://docs.googleapis.com/v1/documents"
+RESPOND_OK = "={{ JSON.stringify($json.response) }}"
+RESPOND_ERROR = ("={{ JSON.stringify({ ok: false, error: String(($json.error && ($json.error.message || $json.error.description || $json.error)) "
+                 "|| 'internal error').slice(0, 300) }) }}")
+RESPOND_REJECTED = "={{ JSON.stringify({ ok: false, error: $json.error }) }}"
 BROWSER = {"User-Agent": "Mozilla/5.0 (Macintosh; personal job search agent)", "Accept-Language": "de-AT,de;q=0.9,en;q=0.8"}
+
+
+class SetupAuthMissing(Exception):
+    """Why: the setup workflow is the only one that must not be built without its credential; callers decide whether that stops them."""
 
 
 def on_error_alert():
@@ -29,7 +42,7 @@ def schedule_disabled():
 
 def llm_router():
     """Provider-neutral model calls: build request, call provider, normalize, log, retry once, return."""
-    w = Workflow("LLM Router", {"callerPolicy": "workflowsFromSameOwner", **on_error_alert()})
+    w = Workflow("Huntstack LLM Router", {"callerPolicy": "workflowsFromSameOwner", **on_error_alert()})
     providers = [("anthropic", "Anthropic", "anthropicApi", {"anthropic-version": "2023-06-01"}),
                  ("openai", "OpenAI", "openAiApi", None), ("openrouter", "OpenRouter", "openRouterApi", None),
                  ("gemini", "Gemini", "googlePalmApi", None)]
@@ -62,7 +75,7 @@ def llm_router():
 
 def job_agent():
     """Hourly weekday top-up run: settings, scout, filter, score, select, then one sub-workflow run per selected job, report."""
-    w = Workflow("Job Agent v0", on_error_alert())
+    w = Workflow("Huntstack Job Agent v0", on_error_alert())
     w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
     w.add("Weekdays hourly 08-18", "n8n-nodes-base.scheduleTrigger", 1.2,
           {"rule": {"interval": [{"field": "cronExpression", "expression": "0 8-18 * * 1-5"}]}}, disabled=schedule_disabled())
@@ -114,7 +127,7 @@ def job_agent():
 
 def process_job():
     """One job: idempotency check, tailor, critic, optional revision and recheck, render CV, apply or list."""
-    w = Workflow("Process one job", {"callerPolicy": "workflowsFromSameOwner", **on_error_alert()})
+    w = Workflow("Huntstack Process one job", {"callerPolicy": "workflowsFromSameOwner", **on_error_alert()})
     w.start()
     w.sheet_read("Look up job in Applications", "Applications", filter_id_expr="={{ $json.job.id }}",
                  alwaysOutputData=True)
@@ -195,7 +208,7 @@ def process_job():
 def inbox_triage():
     """Why: weekday-morning mailbox check: classifies application replies and updates the tracker, or in
     preview mode only writes what it would do to the `Triage preview` tab."""
-    w = Workflow("Inbox triage", on_error_alert())
+    w = Workflow("Huntstack Inbox triage", on_error_alert())
     w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
     w.add("Weekdays 07:00", "n8n-nodes-base.scheduleTrigger", 1.2,
           {"rule": {"interval": [{"field": "cronExpression", "expression": "0 7 * * 1-5"}]}}, disabled=schedule_disabled())
@@ -247,7 +260,7 @@ def inbox_triage():
 def evening_summary():
     """Why: end-of-day email with the day's applications, rejections, interviews, cost and parked reasons;
     first moves good parked jobs that are missing onto the `Apply manually` tab."""
-    w = Workflow("Evening summary", on_error_alert())
+    w = Workflow("Huntstack Evening summary", on_error_alert())
     w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
     w.add("Weekdays 18:30", "n8n-nodes-base.scheduleTrigger", 1.2,
           {"rule": {"interval": [{"field": "cronExpression", "expression": "30 18 * * 1-5"}]}}, disabled=schedule_disabled())
@@ -276,19 +289,15 @@ def worker_gateway():
     """Authenticated webhooks the local browser worker calls (claim a queued job, report a result,
     ask the LLM Router). Every path ends in exactly one Respond to Webhook node. Each endpoint has its
     own error and rejection responders, so no branch has to rejoin; a failing Sheet, Drive, Gmail or router call answers 500."""
-    w = Workflow("Worker gateway", on_error_alert())
-    ok_body = "={{ JSON.stringify($json.response) }}"
-    err_body = ("={{ JSON.stringify({ ok: false, error: String(($json.error && ($json.error.message || $json.error.description || $json.error)) "
-                "|| 'internal error').slice(0, 300) }) }}")
-    rejected_body = "={{ JSON.stringify({ ok: false, error: $json.error }) }}"
+    w = Workflow("Huntstack Worker gateway", on_error_alert())
 
     def endpoint(key, path):
         """Why: webhook, request check, valid? IF, plus the rejection and error responders every endpoint needs."""
         w.webhook(f"{key} webhook", f"huntstack-worker/{path}")
         w.code(f"Check {path} request", f"worker_gateway/check_{path}_request.js")
         w.is_true(f"{key} request valid?", "$json.ok === true")
-        w.respond(f"Respond rejected ({path})", rejected_body, "={{ $json.code }}")
-        w.respond(f"Respond error ({path})", err_body, 500)
+        w.respond(f"Respond rejected ({path})", RESPOND_REJECTED, "={{ $json.code }}")
+        w.respond(f"Respond error ({path})", RESPOND_ERROR, 500)
         w.chain(f"{key} webhook", f"Check {path} request", f"{key} request valid?")
         w.link(f"{key} request valid?", f"Respond rejected ({path})", out=1)
 
@@ -316,7 +325,7 @@ def worker_gateway():
     w.http("Export claimed CV as PDF", "GET", f"={GOOGLE_API}/drive/v3/files/{doc_id}/export?mimeType=application/pdf",
            cred_kind="googleDriveOAuth2Api", response="file")
     w.code("Build claim response", "worker_gateway/build_claim_response.js", onError="continueErrorOutput")
-    w.respond("Respond claim", ok_body)
+    w.respond("Respond claim", RESPOND_OK)
     w.code("Mark claim failed", "worker_gateway/mark_claim_failed.js")
     w.sheet_write("Update failed claim row", "Applications", match_column="id", ignore_extra=True, onError="continueErrorOutput")
     w.chain("Claim request valid?", "Read Settings (claim)", "Claim settings", "Claim paused?")
@@ -379,7 +388,7 @@ def worker_gateway():
     w.is_true("LLM request ready?", "$json.ok === true")
     w.call_workflow("LLM Router (gateway)", "llm_router", per_item=True, onError="continueErrorOutput")
     w.code("Build llm response", "worker_gateway/build_llm_response.js")
-    w.respond("Respond llm", ok_body)
+    w.respond("Respond llm", RESPOND_OK)
     w.link("LLM request valid?", "Read Models (llm)", out=0)
     w.chain("Read Models (llm)", "Read Settings (llm)", "Read Log (llm)", "Build gateway LLM call", "LLM request ready?")
     w.link("LLM request ready?", "LLM Router (gateway)", out=0)
@@ -390,9 +399,254 @@ def worker_gateway():
     return w
 
 
+def setup():
+    """Why: the setup wizard's webhooks (ping, create_sheet, ingest_cv, build_fact_bank, build_templates, smoke): create the Sheet and
+    Drive folder, turn the owner's CVs into Docs, a fact bank and placeholder templates, and check that everything works. Each action
+    has its own path and responders; Sheet ids come in the request body because the Sheet does not exist when this workflow is deployed.
+    Every create action takes a request_id and tags what it creates with it (Drive appProperties huntstack_req), so a retry finds and
+    returns the earlier result instead of creating copies. Execution data is not saved: it would hold CV text.
+    Raises SetupAuthMissing while the setup header-auth credential has no id: the webhooks would otherwise be built without authentication."""
+    if not has_cred("setupHeaderAuth"):
+        raise SetupAuthMissing("workflow 'Huntstack setup' not built: credentials.setupHeaderAuth.id is empty in config. "
+                               "Create the setup header-auth credential first (deploy.py does) and rebuild.")
+    w = Workflow("Huntstack setup", {"saveDataSuccessExecution": "none", "saveDataErrorExecution": "none",
+                                     "saveManualExecutions": False, **on_error_alert()})
+    drive_mime = {"folder": "application/vnd.google-apps.folder", "sheet": "application/vnd.google-apps.spreadsheet",
+                  "doc": "application/vnd.google-apps.document"}
+
+    def endpoint(action, check_file=None, with_error_responder=True):
+        """Why: webhook plus, when the action takes input, its request check, valid? IF and rejection responder; and the 500 responder."""
+        w.webhook(f"{action} webhook", f"huntstack-setup/{action}", "setupHeaderAuth")
+        if with_error_responder:
+            w.respond(f"Respond error ({action})", RESPOND_ERROR, 500)
+        if not check_file:
+            return f"{action} webhook"
+        w.code(f"Check {action} request", f"setup/{check_file}")
+        w.is_true(f"{action} request valid?", "$json.ok === true")
+        w.respond(f"Respond rejected ({action})", RESPOND_REJECTED, "={{ $json.code }}")
+        w.chain(f"{action} webhook", f"Check {action} request", f"{action} request valid?")
+        w.link(f"{action} request valid?", f"Respond rejected ({action})", out=1)
+        return f"{action} request valid?"
+
+    def fail_to(action, *nodes):
+        """Why: sends each node's error output to the action's 500 responder."""
+        for node in nodes:
+            w.link(node, f"Respond error ({action})", out=1)
+
+    def sheet_call(name, method, sheet_expr, path, body_expr=None, **extra):
+        """Why: one Sheets API call on a spreadsheet whose id is only known at run time."""
+        return w.http(name, method, f"={SHEETS_API}/{{{{ {sheet_expr} }}}}{path}", cred_kind="googleSheetsOAuth2Api", body_expr=body_expr, **extra)
+
+    def export_text(name, id_expr, **extra):
+        """Why: plain-text export of a Google Doc."""
+        return w.http(name, "GET", f"={GOOGLE_API}/drive/v3/files/{{{{ {id_expr} }}}}/export?mimeType=text/plain",
+                      cred_kind="googleDriveOAuth2Api", response="text", **extra)
+
+    def find_by_request(name, request_id_expr, kind, **extra):
+        """Why: looks up the Drive file of one kind (folder, sheet, doc) that an earlier attempt of the same request created; answers {files: [...]}.
+        The id was checked against a strict pattern by the request check, so it is safe inside the query.
+        appProperties are private to the OAuth client that wrote them: if the owner reconnects Google with a different client, lookups miss
+        and a retried request creates new files instead of finding the old ones."""
+        query = ("encodeURIComponent(\"appProperties has { key='huntstack_req' and value='\" + " + request_id_expr +
+                 f" + \"' }} and trashed=false and mimeType='{drive_mime[kind]}'\")")
+        return w.http(name, "GET", f"={GOOGLE_API}/drive/v3/files?q={{{{ {query} }}}}&fields=files(id,appProperties)&pageSize=20",
+                      cred_kind="googleDriveOAuth2Api", **extra)
+
+    def trash_unfinished(label, find, done_check, next_node):
+        """Why: a retry must not reuse or stack half-made files. When the done check says "not complete", every file found for the
+        request id is moved to the Drive trash (never deleted), then the flow continues at next_node. The IF that tests for files
+        sits between: with nothing found the flow goes straight on. Node names: "Any unfinished <label>?", "List unfinished <label>",
+        "Trash unfinished <label>"."""
+        any_found, listing, trash = f"Any unfinished {label}?", f"List unfinished {label}", f"Trash unfinished {label}"
+        w.is_true(any_found, "$json.files.length > 0")
+        w.code(listing, "setup/files_to_items.js")
+        w.http(trash, "PATCH", f"={GOOGLE_API}/drive/v3/files/{{{{ $json.id }}}}?fields=id", cred_kind="googleDriveOAuth2Api",
+               body_expr="={{ JSON.stringify({ trashed: true }) }}")
+        w.link(find, done_check)
+        w.link(done_check, any_found, out=1)
+        w.link(any_found, listing, out=0)
+        w.link(any_found, next_node, out=1)
+        w.chain(listing, trash)
+        w.link(trash, next_node)
+
+    def key_value_save(action, label, plan, write, plan_file, entry, sheet_expr, after_write=(), respond_once=False):
+        """Why: reads the key columns of Settings and Profile, plans the writes, writes them; the plan node holds the answer.
+        after_write lists nodes (already added) that run between the write and the answer; respond_once answers once even if they emit many items."""
+        read = f"Read key columns ({label})"
+        sheet_call(read, "GET", sheet_expr, "/values:batchGet?ranges=Settings!A:A&ranges=Profile!A:A", executeOnce=True)
+        w.code(plan, f"setup/{plan_file}")
+        sheet_call(write, "POST", sheet_expr, "/values:batchUpdate", "={{ JSON.stringify($json.values_body) }}", executeOnce=True)
+        w.respond(f"Respond {action}", f"={{{{ JSON.stringify($('{plan}').first().json.response) }}}}", executeOnce=respond_once or None)
+        w.link(entry, read)
+        w.chain(read, plan, write, *after_write, f"Respond {action}")
+        fail_to(action, read, write)
+
+    # ---- ping -------------------------------------------------------------------------------------
+    entry = endpoint("ping")
+    w.http("Read Drive account", "GET", f"={GOOGLE_API}/drive/v3/about?fields=user(emailAddress)", cred_kind="googleDriveOAuth2Api")
+    w.respond("Respond ping", "={{ JSON.stringify({ ok: true, email: String($json.user.emailAddress || '') }) }}")
+    w.chain(entry, "Read Drive account", "Respond ping")
+    fail_to("ping", "Read Drive account")
+
+    # ---- create_sheet -----------------------------------------------------------------------------
+    entry = endpoint("create_sheet", "check_create_sheet_request.js")
+    request_id = "$('Check create_sheet request').first().json.request_id"
+    find_by_request("Find sheet by request", "$json.request_id", "sheet")
+    w.is_true("Sheet done?", "$json.files.some(f => f.appProperties.huntstack_done === '1')")
+    w.respond("Respond existing sheet",
+              "={{ JSON.stringify({ ok: true, sheet_id: $json.files.find(f => f.appProperties.huntstack_done === '1').id, "
+              "folder_id: $json.files.find(f => f.appProperties.huntstack_done === '1').appProperties.huntstack_folder || '', reused: true }) }}")
+    trash_unfinished("sheets", "Find sheet by request", "Sheet done?", "Find folder by request")
+    find_by_request("Find folder by request", request_id, "folder", executeOnce=True)
+    w.is_true("Folder exists?", "$json.files.length > 0")
+    w.http("Create Drive folder", "POST", f"={GOOGLE_API}/drive/v3/files", cred_kind="googleDriveOAuth2Api",
+           body_expr=f"={{{{ JSON.stringify({{ name: 'Huntstack', mimeType: 'application/vnd.google-apps.folder', appProperties: {{ huntstack_req: {request_id} }} }}) }}}}")
+    w.code("Build sheet file request", "setup/build_sheet_file_request.js")
+    w.http("Create spreadsheet file", "POST", f"={GOOGLE_API}/drive/v3/files", cred_kind="googleDriveOAuth2Api",
+           body_expr="={{ JSON.stringify($json.create_body) }}")
+    w.code("Build sheet content", "setup/build_sheet_content.js")
+    sheet_call("Add sheet tabs", "POST", "$json.sheet_id", ":batchUpdate", "={{ JSON.stringify($json.tabs_body) }}")
+    sheet_call("Write sheet values", "POST", "$('Build sheet content').first().json.sheet_id", "/values:batchUpdate",
+               "={{ JSON.stringify($('Build sheet content').first().json.values_body) }}")
+    w.http("Mark sheet done", "PATCH", f"={GOOGLE_API}/drive/v3/files/{{{{ $('Build sheet content').first().json.sheet_id }}}}?fields=id",
+           cred_kind="googleDriveOAuth2Api", body_expr="={{ JSON.stringify($('Build sheet content').first().json.done_body) }}")
+    w.respond("Respond create_sheet", "={{ JSON.stringify($('Build sheet content').first().json.response) }}")
+    w.link(entry, "Find sheet by request")
+    w.link("Sheet done?", "Respond existing sheet", out=0)
+    w.link("Find folder by request", "Folder exists?")
+    w.link("Folder exists?", "Build sheet file request", out=0)
+    w.link("Folder exists?", "Create Drive folder", out=1)
+    w.chain("Create Drive folder", "Build sheet file request", "Create spreadsheet file", "Build sheet content", "Add sheet tabs",
+            "Write sheet values", "Mark sheet done", "Respond create_sheet")
+    fail_to("create_sheet", "Find sheet by request", "Trash unfinished sheets", "Find folder by request", "Create Drive folder",
+            "Create spreadsheet file", "Add sheet tabs", "Write sheet values", "Mark sheet done")
+
+    # ---- ingest_cv --------------------------------------------------------------------------------
+    entry = endpoint("ingest_cv", "check_ingest_cv_request.js")
+    find_by_request("Find CV Doc by request", "$json.request_id", "doc")
+    w.is_true("CV Doc exists?", "$json.files.length > 0")
+    w.is_true("Upload or copy?", "$('Check ingest_cv request').first().json.mode === 'upload'")
+    w.code("Build CV upload", "setup/build_cv_upload.js")
+    w.http("Upload CV as Doc", "POST", f"={GOOGLE_API}/upload/drive/v3/files?uploadType=multipart&fields=id", cred_kind="googleDriveOAuth2Api",
+           body_expr="={{ $json.multipart_body }}", raw_content_type="={{ $json.content_type }}")
+    w.http("Copy CV Doc", "POST",
+           f"={GOOGLE_API}/drive/v3/files/{{{{ $('Check ingest_cv request').first().json.google_doc_id }}}}/copy?fields=id&supportsAllDrives=true",
+           cred_kind="googleDriveOAuth2Api",
+           body_expr="={{ JSON.stringify({ name: $('Check ingest_cv request').first().json.doc_name, mimeType: 'application/vnd.google-apps.document', "
+                     "appProperties: { huntstack_req: $('Check ingest_cv request').first().json.request_id }, "
+                     "parents: $('Check ingest_cv request').first().json.folder_id ? [$('Check ingest_cv request').first().json.folder_id] : undefined }) }}")
+    w.code("Name CV doc", "setup/name_cv_doc.js")
+    export_text("Export CV text (ingest)", "$json.doc_id")
+    w.respond("Respond ingest_cv", "={{ JSON.stringify({ ok: true, variant: $('Check ingest_cv request').first().json.variant, "
+                                   "doc_id: $('Name CV doc').first().json.doc_id, text_chars: String($json.data || '').length }) }}")
+    w.link(entry, "Find CV Doc by request")
+    w.link("Find CV Doc by request", "CV Doc exists?")
+    w.link("CV Doc exists?", "Name CV doc", out=0)
+    w.link("CV Doc exists?", "Upload or copy?", out=1)
+    w.link("Upload or copy?", "Build CV upload", out=0)
+    w.link("Upload or copy?", "Copy CV Doc", out=1)
+    w.chain("Build CV upload", "Upload CV as Doc", "Name CV doc", "Export CV text (ingest)", "Respond ingest_cv")
+    w.link("Copy CV Doc", "Name CV doc")
+    fail_to("ingest_cv", "Find CV Doc by request", "Upload CV as Doc", "Copy CV Doc", "Export CV text (ingest)")
+
+    # ---- build_fact_bank --------------------------------------------------------------------------
+    entry = endpoint("build_fact_bank", "check_sheet_cvs_request.js")
+    check = "$('Check build_fact_bank request').first().json"
+    find_by_request("Find fact bank by request", "$json.request_id", "doc")
+    w.is_true("Fact bank done?", "$json.files.some(f => f.appProperties.huntstack_done === '1')")
+    trash_unfinished("fact banks", "Find fact bank by request", "Fact bank done?", "Fan out CVs (fact bank)")
+    w.code("Fan out CVs (fact bank)", "setup/fan_out_cvs.js")
+    export_text("Export CV text (fact bank)", "$json.doc_id")
+    sheet_call("Read Models (fact bank)", "GET", f"{check}.sheet_id", "/values/Models", executeOnce=True)
+    w.code("Build fact bank call", "setup/build_fact_bank_call.js", onError="continueErrorOutput")
+    w.call_workflow("LLM Router (fact bank)", "llm_router", per_item=True, onError="continueErrorOutput")
+    w.code("Plan fact bank doc", "setup/plan_fact_bank_doc.js")
+    w.is_true("Fact bank ready?", "$json.ok === true")
+    w.http("Create fact bank Doc", "POST", f"={GOOGLE_API}/drive/v3/files", cred_kind="googleDriveOAuth2Api",
+           body_expr=f"={{{{ JSON.stringify({{ name: 'Huntstack fact bank', mimeType: 'application/vnd.google-apps.document', parents: [{check}.folder_id], "
+                     f"appProperties: {{ huntstack_req: {check}.request_id, huntstack_done: '0' }} }}) }}}}")
+    w.http("Insert fact bank text", "POST", f"={DOCS_API}/{{{{ $json.id }}}}:batchUpdate", cred_kind="googleDocsOAuth2Api",
+           body_expr="={{ JSON.stringify({ requests: [{ insertText: { location: { index: 1 }, text: $('Plan fact bank doc').first().json.text } }] }) }}")
+    w.http("Mark fact bank done", "PATCH", f"={GOOGLE_API}/drive/v3/files/{{{{ $('Create fact bank Doc').first().json.id }}}}?fields=id",
+           cred_kind="googleDriveOAuth2Api",
+           body_expr="={{ JSON.stringify({ appProperties: { huntstack_done: '1', huntstack_facts: String($('Plan fact bank doc').first().json.facts) } }) }}")
+    w.link(entry, "Find fact bank by request")
+    w.link("Fact bank done?", "Read key columns (fact bank)", out=0)
+    w.chain("Fan out CVs (fact bank)", "Export CV text (fact bank)", "Read Models (fact bank)", "Build fact bank call",
+            "LLM Router (fact bank)", "Plan fact bank doc", "Fact bank ready?")
+    w.link("Fact bank ready?", "Create fact bank Doc", out=0)
+    w.link("Fact bank ready?", "Respond rejected (build_fact_bank)", out=1)
+    w.chain("Create fact bank Doc", "Insert fact bank text", "Mark fact bank done")
+    key_value_save("build_fact_bank", "fact bank", "Plan fact bank settings", "Write fact bank setting",
+                   "plan_fact_bank_settings.js", "Mark fact bank done", f"{check}.sheet_id")
+    fail_to("build_fact_bank", "Find fact bank by request", "Trash unfinished fact banks", "Export CV text (fact bank)", "Read Models (fact bank)",
+            "Build fact bank call", "LLM Router (fact bank)", "Create fact bank Doc", "Insert fact bank text", "Mark fact bank done")
+
+    # ---- build_templates --------------------------------------------------------------------------
+    entry = endpoint("build_templates", "check_sheet_cvs_request.js")
+    check = "$('Check build_templates request').first().json"
+    w.code("Template lookup items", "setup/template_lookup_items.js")
+    find_by_request("Find template by request", "$json.request_id", "doc")
+    w.code("Plan template reuse", "setup/plan_template_reuse.js")
+    w.is_true("Templates complete?", "$json.all_done === true")
+    sheet_call("Read Settings and Profile (templates)", "GET", f"{check}.sheet_id", "/values:batchGet?ranges=Settings&ranges=Profile")
+    w.code("Build reused templates reply", "setup/build_reused_templates_reply.js")
+    w.respond("Respond reused templates", RESPOND_OK, "={{ $json.code || 200 }}")
+    trash_unfinished("templates", "Plan template reuse", "Templates complete?", "Fan out CVs (templates)")
+    w.code("Fan out CVs (templates)", "setup/fan_out_cvs.js")
+    export_text("Export CV text (templates)", "$json.doc_id")
+    sheet_call("Read Models (templates)", "GET", f"{check}.sheet_id", "/values/Models", executeOnce=True)
+    w.code("Build template call", "setup/build_template_call.js", onError="continueErrorOutput")
+    w.call_workflow("LLM Router (templates)", "llm_router", per_item=True, onError="continueErrorOutput")
+    w.code("Plan templates", "setup/plan_templates.js")
+    w.is_true("Template proposal ok?", "$json.ok === true")
+    w.http("Read original CV structure", "GET", f"={DOCS_API}/{{{{ $json.doc_id }}}}", cred_kind="googleDocsOAuth2Api")
+    w.code("Plan CV edits", "setup/plan_cv_edits.js", per_item=True)
+    w.http("Create template Doc", "POST", "={{ $json.create_url }}", cred_kind="googleDriveOAuth2Api",
+           body_expr="={{ JSON.stringify($json.create_body) }}")
+    w.http("Edit template Doc", "POST", f"={DOCS_API}/{{{{ $json.id }}}}:batchUpdate", cred_kind="googleDocsOAuth2Api",
+           body_expr="={{ JSON.stringify({ requests: $('Plan CV edits').item.json.docs_requests }) }}")
+    w.code("List created templates", "setup/list_created_templates.js")
+    w.http("Mark template Doc done", "PATCH", f"={GOOGLE_API}/drive/v3/files/{{{{ $json.id }}}}?fields=id",
+           cred_kind="googleDriveOAuth2Api", body_expr="={{ JSON.stringify({ appProperties: { huntstack_done: '1' } }) }}")
+    w.link(entry, "Template lookup items", out=0)
+    w.chain("Template lookup items", "Find template by request", "Plan template reuse")
+    w.link("Plan template reuse", "Templates complete?")
+    w.link("Templates complete?", "Read Settings and Profile (templates)", out=0)
+    w.chain("Read Settings and Profile (templates)", "Build reused templates reply", "Respond reused templates")
+    w.chain("Fan out CVs (templates)", "Export CV text (templates)", "Read Models (templates)", "Build template call",
+            "LLM Router (templates)", "Plan templates", "Template proposal ok?")
+    w.link("Template proposal ok?", "Read original CV structure", out=0)
+    w.link("Template proposal ok?", "Respond rejected (build_templates)", out=1)
+    w.chain("Read original CV structure", "Plan CV edits", "Create template Doc", "Edit template Doc")
+    key_value_save("build_templates", "templates", "Plan template writes", "Write template settings",
+                   "plan_template_writes.js", "Edit template Doc", f"{check}.sheet_id",
+                   after_write=("List created templates", "Mark template Doc done"), respond_once=True)
+    fail_to("build_templates", "Find template by request", "Read Settings and Profile (templates)", "Trash unfinished templates", "Export CV text (templates)",
+            "Read Models (templates)", "Build template call", "LLM Router (templates)", "Read original CV structure", "Create template Doc",
+            "Edit template Doc", "Mark template Doc done")
+
+    # ---- smoke ------------------------------------------------------------------------------------
+    entry = endpoint("smoke", "check_smoke_request.js", with_error_responder=False)
+    keep = {"on_error": "continueRegularOutput"}
+    sheet_call("Read tab titles", "GET", "$json.sheet_id", "?fields=sheets.properties.title", **keep)
+    w.code("Plan smoke reads", "setup/plan_smoke_reads.js")
+    w.http("Read smoke tabs", "GET", "={{ $json.read_url }}", cred_kind="googleSheetsOAuth2Api", **keep)
+    w.code("Plan smoke doc checks", "setup/plan_smoke_doc_checks.js")
+    export_text("Read doc text", "$json.doc_id || 'missing'", **keep)
+    w.code("Build smoke model calls", "setup/build_smoke_model_calls.js")
+    w.call_workflow("LLM Router (smoke)", "llm_router", per_item=True)
+    w.code("Build smoke report", "setup/build_smoke_report.js")
+    w.respond("Respond smoke", RESPOND_OK)
+    w.link(entry, "Read tab titles", out=0)
+    w.chain("Read tab titles", "Plan smoke reads", "Read smoke tabs", "Plan smoke doc checks", "Read doc text",
+            "Build smoke model calls", "LLM Router (smoke)", "Build smoke report", "Respond smoke")
+    return w
+
+
 def error_handler():
     """Emails the workflow name, node and error whenever another Huntstack workflow crashes."""
-    w = Workflow("Error handler")
+    w = Workflow("Huntstack Error handler")
     w.add("Error Trigger", "n8n-nodes-base.errorTrigger", 1, {})
     w.sheet_read("Read Settings", "Settings")
     w.code("Build error alert email", "error_handler/build_error_alert_email.js")
@@ -404,7 +658,7 @@ def error_handler():
 
 def smoke_test():
     """Setup check: Sheets access plus one call per model role through the LLM Router."""
-    w = Workflow("Smoke test")
+    w = Workflow("Huntstack Smoke test")
     w.add("Run test", "n8n-nodes-base.manualTrigger", 1, {})
     w.sheet_read("Read Settings", "Settings")
     w.code("Settings object", "shared/settings_rows_to_object.js")
@@ -415,13 +669,25 @@ def smoke_test():
     return w
 
 
+# Why: one registry of every workflow, in dependency order (a workflow only calls ones listed before it); deploy.py uses it too.
+WORKFLOWS = {"error_handler": error_handler, "llm_router": llm_router, "process_job": process_job, "job_agent": job_agent,
+             "inbox_triage": inbox_triage, "evening_summary": evening_summary, "worker_gateway": worker_gateway,
+             "smoke_test": smoke_test, "setup": setup}
+
+
+def file_name(workflow):
+    """Why: output file name from the workflow name ("Huntstack Job Agent v0" -> huntstack-job-agent-v0.json), so no second list of names exists."""
+    return re.sub(r"[^a-z0-9]+", "-", workflow.name.lower()).strip("-") + ".json"
+
+
 if __name__ == "__main__":
-    import json
     OUT.mkdir(exist_ok=True)
-    for fname, build in [("llm-router.json", llm_router), ("job-agent-v0.json", job_agent),
-                         ("process-one-job.json", process_job), ("inbox-triage.json", inbox_triage),
-                         ("evening-summary.json", evening_summary), ("worker-gateway.json", worker_gateway),
-                         ("error-handler.json", error_handler),
-                         ("smoke-test.json", smoke_test)]:
-        (OUT / fname).write_text(json.dumps(build().json(), indent=2, ensure_ascii=False) + "\n")
-        print("wrote", OUT / fname)
+    for build in WORKFLOWS.values():
+        try:
+            workflow = build()
+        except SetupAuthMissing as why:  # a plain `python3 n8n/build.py` still builds the other workflows; deploy.py calls setup() directly and fails hard
+            print("skipped:", why)
+            (OUT / "huntstack-setup.json").unlink(missing_ok=True)  # a stale copy must not be imported by hand
+            continue
+        (OUT / file_name(workflow)).write_text(json.dumps(workflow.json(), indent=2, ensure_ascii=False) + "\n")
+        print("wrote", OUT / file_name(workflow))
