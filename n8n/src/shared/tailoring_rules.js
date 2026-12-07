@@ -107,7 +107,7 @@ function criticCall(ctx, job, tailored, costSoFar) {
     user: [`Target company: ${job.company}`, `letter_language: ${letterLanguage(job)}`,
       '', 'POSTING:', job.description || '', '', 'APPLICATION JSON:', JSON.stringify(tailored)].join('\n'),
     schema: CRITIC_SCHEMA,
-    max_tokens: 800,
+    max_tokens: 1200,
     workflow: 'Process one job', job_id: job.id, step: 'critic',
     cost_so_far: costSoFar, cost_cap: ctx.settings.cost_cap_per_app,
   };

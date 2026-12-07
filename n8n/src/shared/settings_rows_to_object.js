@@ -8,6 +8,6 @@ const truthy = v => String(v).trim().toUpperCase() === 'TRUE';
 s.paused = truthy(s.paused);
 s.dry_run = truthy(s.dry_run);
 s.triage_preview = truthy(s.triage_preview);
-for (const k of ['daily_cap', 'fit_floor', 'cost_cap_per_app']) s[k] = Number(s[k]);
+for (const k of ['daily_cap', 'run_cap', 'fit_floor', 'cost_cap_per_app']) s[k] = Number(s[k]);
 if (s.paused) return [];
 return [{ json: { settings: s } }];

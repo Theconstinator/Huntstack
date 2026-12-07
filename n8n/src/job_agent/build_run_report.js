@@ -1,7 +1,6 @@
 // WHY: One email per run with the counts, total cost and why jobs were parked, so the run can be judged
 //      without opening n8n.
-// UPSTREAM: "Loop over jobs" done output (one summary per processed job), or the "no jobs" branches of the
-//           two IF nodes. Reads stats from normalize_and_filter_jobs.js and select_jobs_to_apply.js.
+// UPSTREAM: "Loop over jobs" done output only (one summary per processed job). Reads stats from normalize_and_filter_jobs.js and select_jobs_to_apply.js.
 // DOWNSTREAM: "Send run report" (Gmail API).
 // @include shared/gmail_raw_message.js
 // @include shared/optional_node.js
@@ -21,7 +20,7 @@ const lines = [
   `Job Agent run ${ctx.today}${ctx.settings.dry_run ? ' (dry run: drafts only)' : ''}`, '',
   `Found on job boards: ${f.found || 0}`,
   `New after filters: ${f.new_jobs || 0}, of which re-applications after a rejection: ${f.reapplied || 0}  (dropped: ${JSON.stringify(f.dropped || {})})`,
-  `Scored: ${sel.scored || 0}, expired postings dropped: ${sel.expired || 0}, above fit floor: ${sel.above_floor || 0}, skipped by company cooldown: ${sel.cooldown_skipped || 0}, selected today: ${sel.selected || 0} (room left in daily cap: ${sel.room === undefined ? '-' : sel.room})`,
+  `Scored: ${sel.scored || 0}, expired postings dropped: ${sel.expired || 0}, above fit floor: ${sel.above_floor || 0}, selected this run: ${sel.selected || 0} (room left in daily cap: ${sel.room === undefined ? '-' : sel.room})`,
   `Drafted: ${count('drafted')}, applied: ${count('applied')}, apply manually: ${count('manual')}, parked: ${count('parked')}, skipped: ${count('skipped')}`,
   '',
   `Cost this run: $${total.toFixed(4)} (extract $${Number(f.extract_cost || 0).toFixed(4)}, scoring $${Number(sel.score_cost || 0).toFixed(4)}, tailoring $${jobCost.toFixed(4)})`,

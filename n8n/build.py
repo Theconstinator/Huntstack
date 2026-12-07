@@ -61,11 +61,11 @@ def llm_router():
 
 
 def job_agent():
-    """Daily run: settings, scout, filter, score, select, then one sub-workflow run per selected job, report."""
+    """Hourly weekday top-up run: settings, scout, filter, score, select, then one sub-workflow run per selected job, report."""
     w = Workflow("Job Agent v0", on_error_alert())
     w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
-    w.add("Weekdays 08:00", "n8n-nodes-base.scheduleTrigger", 1.2,
-          {"rule": {"interval": [{"field": "cronExpression", "expression": "0 8 * * 1-5"}]}}, disabled=schedule_disabled())
+    w.add("Weekdays hourly 08-18", "n8n-nodes-base.scheduleTrigger", 1.2,
+          {"rule": {"interval": [{"field": "cronExpression", "expression": "0 8-18 * * 1-5"}]}}, disabled=schedule_disabled())
     w.sheet_read("Read Settings", "Settings")
     w.code("Settings object", "shared/settings_rows_to_object.js")
     reads = [w.sheet_read(f"Read {tab}", tab, executeOnce=True, alwaysOutputData=True)
@@ -74,6 +74,7 @@ def job_agent():
            f"={GOOGLE_API}/drive/v3/files/{{{{ $('Settings object').first().json.settings.fact_bank_doc }}}}/export?mimeType=text/plain",
            cred_kind="googleDriveOAuth2Api", response="text", on_error="stopWorkflow", executeOnce=True)
     w.code("Load run context", "job_agent/load_run_context.js")
+    w.is_true("Room left today?", "$json.ctx.room > 0")
     w.code("List active sources", "job_agent/list_active_sources.js")
     w.http("Fetch source pages", "GET", "={{ $json.source_url }}", headers=BROWSER, response="text",
            batch_interval_ms=2000, on_error="continueRegularOutput")
@@ -94,15 +95,14 @@ def job_agent():
            body_expr="={{ JSON.stringify({ raw: $json.raw }) }}", on_error="stopWorkflow")
 
     w.link("Run manually", "Read Settings")
-    w.link("Weekdays 08:00", "Read Settings")
-    w.chain("Read Settings", "Settings object", *reads, "Fetch fact bank", "Load run context", "List active sources",
-            "Fetch source pages", "Parse job listings", "LLM Router (extract jobs)", "Normalize and filter jobs",
+    w.link("Weekdays hourly 08-18", "Read Settings")
+    w.chain("Read Settings", "Settings object", *reads, "Fetch fact bank", "Load run context", "Room left today?")
+    w.link("Room left today?", "List active sources", out=0)  # false (no room left) ends the run silently, no report
+    w.chain("List active sources", "Fetch source pages", "Parse job listings", "LLM Router (extract jobs)", "Normalize and filter jobs",
             "Any new jobs?")
-    w.link("Any new jobs?", "Fetch job pages", out=0)
-    w.link("Any new jobs?", "Build run report", out=1)
+    w.link("Any new jobs?", "Fetch job pages", out=0)  # false (nothing new) ends silently
     w.chain("Fetch job pages", "Extract job descriptions", "LLM Router (score)", "Select jobs to apply", "Any selected?")
-    w.link("Any selected?", "Loop over jobs", out=0)
-    w.link("Any selected?", "Build run report", out=1)
+    w.link("Any selected?", "Loop over jobs", out=0)  # false (nothing selected) ends silently: the report only covers runs that processed jobs
     w.link("Loop over jobs", "Build run report", out=0)  # done
     w.link("Loop over jobs", "Process one job", out=1)   # next job
     w.link("Process one job", "Loop over jobs")

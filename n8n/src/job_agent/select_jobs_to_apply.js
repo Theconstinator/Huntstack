@@ -1,11 +1,9 @@
 // WHY: Counts and drops expired postings (flagged by extract_job_descriptions.js), adjusts the model's fit in code
 //      (missing must-haves, core stack missing), accepts an application email only when the posting asks for it,
-//      then keeps jobs at or above fit_floor, best first, up to what is left of today's daily_cap, with at most one
-//      job per company and none for a company with an Applications or Apply manually row in the last 30 days
-//      (ctx.recent_companies). Jobs above the floor beyond the cap are not stored; they come back and are scored again next run.
+//      then keeps jobs at or above fit_floor, best first, up to min(what is left of today's daily_cap, run_cap)
+//      (volume mode: no per-company limits). Jobs above the floor beyond the cap are not stored; they come back and are scored again next run.
 // UPSTREAM: "LLM Router (score)" (expired jobs arrive as noop items with job.expired); TECH_TERMS and mentionsTech from shared/tech_terms.js.
 // DOWNSTREAM: "Any selected?" IF, then "Loop over jobs" -> "Process one job". build_run_report.js reads `stats` from item 0.
-// @include shared/job_identity.js
 // @include shared/tech_terms.js
 // Why: the model scores 72-82 even with hard requirements missing, so the penalty is enforced here:
 //      15 points per missing must-have (at most 3 counted), and a cap of 35 when a known technology term
@@ -50,19 +48,10 @@ for (const it of $input.all()) {
     apply_email: job.emails_in_posting.includes(email) && applyEmailAllowed(email, job.description) ? email : '', cost_so_far: Number(cost_so_far || 0) });
 }
 const above = scored.filter(j => j.fit >= s.fit_floor).sort((a, b) => b.fit - a.fit);
-const room = Math.max(0, s.daily_cap - ctx.applied_today);
-// Why: company cooldown; the first (best) job per company wins, later ones in this run are skipped.
-const blocked = new Set(ctx.recent_companies);
-const eligible = [];
-let cooldownSkipped = 0;
-for (const j of above) {
-  const c = normCompany(j.company);
-  if (blocked.has(c)) { cooldownSkipped++; continue; }
-  blocked.add(c);
-  eligible.push(j);
-}
-const selected = eligible.slice(0, room);
-const stats = { scored: scored.length, unscored, expired, above_floor: above.length, cooldown_skipped: cooldownSkipped, selected: selected.length, room, score_cost: scoreCost };
+// Why: hourly top-up runs take at most run_cap jobs (default 8) so the daily cap fills gradually.
+const runCap = Number(s.run_cap) > 0 ? Number(s.run_cap) : 8;
+const selected = above.slice(0, Math.min(ctx.room, runCap));
+const stats = { scored: scored.length, unscored, expired, above_floor: above.length, selected: selected.length, room: ctx.room, score_cost: scoreCost };
 if (!selected.length) return [{ json: { noop: true, stats } }];
 const jobCtx = { settings: s, models: ctx.models, profile: ctx.profile, fact_bank: ctx.fact_bank, companies: ctx.companies, today: ctx.today };
 return selected.map((job, i) => ({ json: i === 0 ? { job, ctx: jobCtx, stats } : { job, ctx: jobCtx } }));
