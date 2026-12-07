@@ -181,7 +181,8 @@ def test_karriere_steps_that_never_reach_the_final_button_need_human():
     assert not r.submitted and r.journal == []
 
 
-STEP2_PROBE = "[startdate.value, salary.value, german.options[german.selectedIndex].text, citizen.value, referral.value]"
+STEP2_PROBE = "[startdate.value, salary.value, german.textContent.trim(), citizen.value, referral.value]"
+NATIVE_GERMAN = "german.options[german.selectedIndex].text"
 
 
 def test_karriere_step2_screening_questions_are_answered_from_the_profile():
@@ -189,7 +190,7 @@ def test_karriere_step2_screening_questions_are_answered_from_the_profile():
     empty), so the dry run ends filled_dry_run with no empty-field note."""
     r = run_fixture("karriere", dry_run=True, query="?steps=2", probe=STEP2_PROBE)
     assert r.outcome.status == "filled_dry_run" and "required fields empty" not in r.outcome.note and not r.submitted
-    assert r.probe == [date.today().strftime("%d.%m.%Y"), "55000", "C2 - Muttersprache oder verhandlungssicher", "Österreich", ""]
+    assert r.probe == [date.today().strftime("%d.%m.%Y"), "55000", "Annähernd muttersprachlich - C2", "Österreich", ""]
 
 
 def test_karriere_step2_real_run_with_answered_questions_applies():
@@ -209,9 +210,51 @@ def test_karriere_start_date_uses_available_from_and_the_date_input_format():
 
 def test_karriere_german_level_matches_the_option_text_case_insensitively():
     """Why: "muttersprache" from the Profile selects the option containing it, whatever the case."""
-    r = run_fixture("karriere", dry_run=True, query="?steps=2", probe="german.options[german.selectedIndex].text",
+    r = run_fixture("karriere", dry_run=True, query="?steps=2", probe="german.textContent.trim()",
                     candidate=replace(FAKE_CANDIDATE, german_level="muttersprache"))
-    assert r.probe == "C2 - Muttersprache oder verhandlungssicher"
+    assert r.probe == "Muttersprache"
+
+
+def test_karriere_german_level_custom_listbox_is_selected_and_verified():
+    """Why: the live German-level control is a custom listbox (no native select): the profile's list picks its first
+    matching option, the trigger shows it afterwards, and no required field is reported empty."""
+    r = run_fixture("karriere", dry_run=True, query="?steps=2", probe="german.textContent.trim()",
+                    candidate=replace(FAKE_CANDIDATE, german_level="Muttersprache, C2, verhandlungssicher, fließend"))
+    assert r.probe == "Muttersprache" and "required fields empty" not in r.outcome.note
+
+
+def test_karriere_unmatched_german_level_leaves_the_placeholder_and_blocks_a_real_run():
+    """Why: a custom dropdown still on "Auswählen..." counts as empty, so a real run stops before the journal."""
+    r = run_fixture("karriere", dry_run=False, query="?steps=2", probe="german.textContent.trim()",
+                    candidate=replace(FAKE_CANDIDATE, german_level="Klingonisch"))
+    assert r.outcome.status == "needs_human" and "Deutschkenntnisse" in r.outcome.note
+    assert r.probe == "Auswählen..." and not r.submitted and r.journal == []
+
+
+def test_karriere_native_select_on_its_placeholder_counts_as_empty_and_is_answered():
+    """Why: a native select whose first option is the "Auswählen..." placeholder is empty until answered."""
+    r = run_fixture("karriere", dry_run=True, query="?steps=2&germanselect=1", probe=NATIVE_GERMAN)
+    assert r.probe == "Annähernd muttersprachlich - C2"
+    blocked = run_fixture("karriere", dry_run=False, query="?steps=2&germanselect=1", probe=NATIVE_GERMAN,
+                          candidate=replace(FAKE_CANDIDATE, german_level="Klingonisch"))
+    assert blocked.outcome.status == "needs_human" and "Deutschkenntnisse" in blocked.outcome.note
+    assert blocked.probe == "Auswählen..." and not blocked.submitted
+
+
+def test_karriere_numeric_salary_field_gets_digits_only():
+    """Why: a type=number field cannot hold "EUR 55,000 gross per year"; it gets 55000, while a text field keeps the words."""
+    profile = replace(FAKE_CANDIDATE, salary_expectation="EUR 55,000 gross per year, negotiable")
+    number = run_fixture("karriere", dry_run=True, query="?steps=2&salarytype=number", probe="salary.value", candidate=profile)
+    text = run_fixture("karriere", dry_run=True, query="?steps=2", probe="salary.value", candidate=profile)
+    assert number.probe == "55000" and text.probe == "EUR 55,000 gross per year, negotiable"
+
+
+@pytest.mark.parametrize("attr", ["pattern", "inputmode"])
+def test_karriere_salary_field_numeric_by_pattern_or_inputmode_gets_digits_only(attr):
+    """Why: pattern="\\d*" and inputmode=numeric mark a digits-only text field just like type=number does."""
+    profile = replace(FAKE_CANDIDATE, salary_expectation="EUR 55,000 gross per year, negotiable")
+    r = run_fixture("karriere", dry_run=True, query=f"?steps=2&salaryattr={attr}", probe="salary.value", candidate=profile)
+    assert r.probe == "55000"
 
 
 def test_karriere_missing_citizenship_is_listed_in_the_dry_run_note():
@@ -235,10 +278,11 @@ def test_karriere_unknown_required_question_needs_a_human_and_is_never_guessed()
 
 
 def test_karriere_german_level_preference_list_tries_entries_in_order():
-    """Why: "fließend, B2, C2" tries fließend first (no such option here), then B2, which exists, so B2 is chosen over C2."""
-    r = run_fixture("karriere", dry_run=True, query="?steps=2", probe="german.options[german.selectedIndex].text",
-                    candidate=replace(FAKE_CANDIDATE, german_level="fließend, B2, C2"))
-    assert r.probe == "B2 - Gute Kenntnisse"
+    """Why: "verhandlungssicher, B2, C2" tries the first entry first (no such option), then B2, which exists, so B2 is
+    chosen over C2."""
+    r = run_fixture("karriere", dry_run=True, query="?steps=2", probe="german.textContent.trim()",
+                    candidate=replace(FAKE_CANDIDATE, german_level="verhandlungssicher, B2, C2"))
+    assert r.probe == "Gut - B2"
 
 
 def test_generic_unlabeled_radio_group_ticks_the_option_the_model_chose():

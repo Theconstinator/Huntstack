@@ -10,9 +10,12 @@
      when the e-mail field blurs unless real key presses happened in it (fill() alone leaves the error; ?emailerr=stuck
      never accepts the value); ?steps=2 moves the privacy checkbox and "Bewerbung abschließen" to a second page reached
      with "Nächster Schritt"; ?steps=loop never reveals the final button. With ?steps=2 the second page also asks the
-     employer's required screening questions (start date, salary, German level select, citizenship; the "*" is only in
-     the label text, and one has the required attribute) and an optional referral question; ?datetype=1 makes the start date
-     a type=date input; ?extraq=1 adds a required question no Profile key answers. -->
+     employer's required screening questions (start date, salary, German level, citizenship; the "*" is only in
+     the label text, and one has the required attribute) and an optional referral question; ?datetype=1 makes the
+     start date a type=date input; ?salaryattr=pattern|inputmode makes the text salary numeric by attribute
+     (pattern="\d*" / inputmode=numeric); ?salarytype=number makes the salary a type=number input; ?germanselect=1
+     swaps the German level for a native select whose first option is the "Auswählen..." placeholder; ?extraq=1 adds
+     a required question no Profile key answers. -->
 <html lang="de"><head><meta charset="utf-8"><title>Bewerbung bei Beispiel Firma GmbH</title></head>
 <body>
 <h1>Bewerbung bei Beispiel Firma GmbH</h1>
@@ -39,7 +42,8 @@
   <div id="questions">
     <label for="startdate">Wann möchtest du bei uns beginnen?*</label><input id="startdate" type="text" placeholder="TT.MM.JJJJ">
     <label for="salary">Wie ist dein Gehaltswunsch (Jahresbruttogehalt auf Vollzeitbasis)?*</label><input id="salary" type="text" required>
-    <label for="german">Wie bewertest du deine Deutschkenntnisse?*</label><select id="german"><option value="">Auswählen...</option><option value="1">A2 - Grundkenntnisse</option><option value="2">B2 - Gute Kenntnisse</option><option value="3">C2 - Muttersprache oder verhandlungssicher</option></select>
+    <div id="germanbox"><span>Wie bewertest du deine Deutschkenntnisse? <span> * </span></span>
+      <div><label id="german-label" class="sr-only">Wie bewertest du deine Deutschkenntnisse?</label><button id="german" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="german-label german"><span class="truncate">Auswählen...</span></button></div></div>
     <label for="citizen">Bitte gib hier deine Staatsbürgerschaft an.*</label><input id="citizen" type="text">
     <label for="referral">Im Falle einer Mitarbeiterempfehlung: Wer hat uns empfohlen?</label><input id="referral" type="text">
     <div id="extraq"><label for="extra">Welche Programmiersprache bevorzugst du?*</label><input id="extra" type="text"></div>
@@ -55,6 +59,21 @@
   if (q.get('alert')) $('alertbox').hidden = false; else $('c3').remove();
   if (q.get('docs') === '0') { $('docsbox').remove(); $('docnames').remove(); if (!q.get('cvsingle')) $('cvfile').multiple = true; }
   if (q.get('steps') !== '2') $('questions').remove(); else if (!q.get('extraq')) $('extraq').remove();
+  if (q.get('salaryattr') === 'pattern') $('salary').setAttribute('pattern', '\\d*');
+  if (q.get('salaryattr') === 'inputmode') $('salary').setAttribute('inputmode', 'numeric');
+  if (q.get('salarytype')) $('salary').type = q.get('salarytype');
+  const levels = ['Muttersprache', 'Annähernd muttersprachlich - C2', 'Fließend - C1', 'Gut - B2', 'Durchschnittlich - B1', 'Grundlagen - A2', 'Anfänger - A1', 'keines'];
+  if (q.get('germanselect')) {
+    $('germanbox').outerHTML = '<label for="german">Wie bewertest du deine Deutschkenntnisse?*</label><select id="german"><option value="-1" disabled selected>Auswählen...</option>' + levels.map((l, i) => '<option value="' + (i + 1) + '">' + l + '</option>').join('') + '</select>';
+  } else if ($('german')) {
+    const btn = $('german'), label = btn.firstElementChild;
+    btn.onclick = () => {
+      const open = document.getElementById('german-list');
+      if (open) { open.remove(); return; }
+      btn.insertAdjacentHTML('afterend', '<ul id="german-list" role="listbox">' + levels.map(l => '<div role="option"><li> ' + l + ' </li></div>').join('') + '</ul>');
+      document.querySelectorAll('#german-list [role=option]').forEach(o => o.onclick = () => { label.textContent = o.textContent.trim(); $('german-list').remove(); });
+    };
+  }
   if (q.get('datetype')) $('startdate').type = 'date';
   if (q.get('steps')) { $('next').hidden = false; $('step2').hidden = true; }
   const em = $('email');

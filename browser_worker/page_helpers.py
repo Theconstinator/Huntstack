@@ -95,12 +95,17 @@ MAX_CHECKBOX_LABEL = 400
 _REQUIRED_MARK = re.compile(r"\*|\((erforderlich|required)\)|pflichtfeld", re.I)
 
 
+def squash(text) -> str:
+    """Why: one line of text with runs of whitespace collapsed, for comparing and logging labels."""
+    return " ".join(str(text).split())
+
+
 def apply_checkbox_policy(box) -> Optional[str]:
     """Why: the one checkbox step every adapter uses: ticks only a required privacy consent, unticks every other
     pre-ticked box, and returns a problem text (needs_human) for required, ambiguous or very long labels."""
     info = box.evaluate(_CHECKBOX_LABEL_JS)
-    own = " ".join(str(info["own"]).split())
-    label = own or " ".join(str(info["context"]).split())
+    own = squash(info["own"])
+    label = own or squash(info["context"])
     if info["ambiguous"]:
         return "checkbox without its own label next to other checkboxes"
     if len(label) > MAX_CHECKBOX_LABEL:
