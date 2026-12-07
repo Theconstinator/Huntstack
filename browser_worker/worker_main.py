@@ -15,6 +15,7 @@ import logging
 import random
 import sys
 import time
+from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
 
@@ -55,6 +56,7 @@ def _run_job(pw, browser, cfg: WorkerConfig, gateway: GatewayClient, journal: Su
     """Why: the job itself; the deadline starts before the cover letter PDF and the context is always closed."""
     job = claim.job
     deadline = Deadline(JOB_TIMEOUT_SECONDS)
+    log.info("job %s: adapter=%s company=%r title=%r", job.id, adapter_name(job), job.company, job.title)
     refuse_blocked_channel(job)
     check_cover_letter(job)
     with prepared_job_files(job) as files:
@@ -74,7 +76,7 @@ def _run_job(pw, browser, cfg: WorkerConfig, gateway: GatewayClient, journal: Su
         except PreSubmitError:
             raise
         except Exception as e:  # crash-safe: screenshot while the page still exists, then a reported result
-            log.exception("job %s crashed", job.id)
+            log.exception("job %s crashed at %s (last page host: %s)", job.id, adapter_name(job), (urlparse(page.url).hostname or "-") if page else "-")
             shot = capture(page, cfg.screenshot_dir, job.id, "crash") if page is not None else None
             return Outcome("failed", f"{type(e).__name__}: {str(e)[:200]}", shot)
         finally:

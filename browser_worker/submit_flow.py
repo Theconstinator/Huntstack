@@ -8,6 +8,7 @@ DOWNSTREAM: every adapter in adapters/ ends by calling finish_application(); wor
 """
 from __future__ import annotations
 
+import logging
 import re
 import time
 
@@ -20,6 +21,7 @@ from browser_worker.screenshots import capture
 from browser_worker.submit_journal import AFTER_CLICK_STATUSES
 from browser_worker.worker_types import AdapterContext, Outcome
 
+log = logging.getLogger("huntstack.worker")
 # Why: only phrases that are specific to a sent application count; a bare "Vielen Dank" or "thank you for your
 #      interest" also appears on ordinary job pages.
 CONFIRMED = re.compile(
@@ -59,6 +61,7 @@ def finish_application(ctx: AdapterContext, submit_button) -> Outcome:
         return Outcome("needs_human", "form page does not show the job title (generic or open application?); not submitting",
                        capture(page, ctx.screenshot_dir, job.id, "title_mismatch"))
     report = detect_captchas(page)
+    log.info("captcha: %s (dry_run=%s)", report.describe(), ctx.dry_run)
     pre = capture(page, ctx.screenshot_dir, job.id, "pre_submit")
     if ctx.dry_run:
         return Outcome("filled_dry_run", f"form filled, submit not clicked ({ctx.dry_run_reason}); captcha: {report.describe()}", pre)

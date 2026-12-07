@@ -28,8 +28,33 @@ def test_karriere_real_run_submits_with_invisible_captcha():
 
 def test_karriere_unticks_preticked_job_alert():
     """Why: the karriere.at adapter uses the shared checkbox rule, so a pre-ticked opt-in ends unticked (S4)."""
-    r = run_fixture("karriere", dry_run=True, probe="[c1.checked, c2.checked, c3.checked]")
-    assert r.outcome.status == "filled_dry_run" and r.probe == [True, True, False]
+    r = run_fixture("karriere", dry_run=True, query="?alert=1", probe="[c1.checked, c3.checked]")
+    assert r.outcome.status == "filled_dry_run" and r.probe == [True, False]
+
+
+def test_karriere_uploads_cv_and_letter_to_their_own_inputs():
+    """Why: the real form re-renders the CV input after upload; the letter must still reach "Sonstige Dokumente"."""
+    r = run_fixture("karriere", dry_run=True, probe="window.__files")
+    assert r.outcome.status == "filled_dry_run" and "cover letter" not in r.outcome.note
+    assert len(r.probe) == 2 and r.probe[0].startswith("Anschreiben_") and r.probe[1].startswith("CV_")
+
+
+def test_karriere_multi_file_cv_input_takes_cv_and_letter_together():
+    """Why: without a documents input, a multi-file CV input gets both PDFs in one upload."""
+    r = run_fixture("karriere", dry_run=True, query="?docs=0", probe="window.__files")
+    assert r.outcome.status == "filled_dry_run" and sorted(f.split("_")[0] for f in r.probe) == ["Anschreiben", "CV"]
+
+
+def test_karriere_pastes_letter_into_notes_when_no_second_upload():
+    """Why: a single-file CV input and no documents input leaves the notes textarea for the letter text."""
+    r = run_fixture("karriere", dry_run=True, query="?docs=0&cvsingle=1", probe="[window.__files.length, notes.value]")
+    assert r.outcome.status == "filled_dry_run" and r.probe[0] == 1 and "Beispiel Firma GmbH" in r.probe[1]
+
+
+def test_karriere_without_any_letter_slot_proceeds_with_cv_only():
+    """Why: no slot for the letter must not fail the job; the result note says so."""
+    r = run_fixture("karriere", dry_run=True, query="?docs=0&cvsingle=1&notes=0", probe="window.__files.length")
+    assert r.outcome.status == "filled_dry_run" and r.probe == 1 and "no cover-letter slot" in r.outcome.note
 
 
 def test_personio_unsolved_turnstile_gives_needs_captcha():

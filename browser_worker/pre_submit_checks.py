@@ -72,10 +72,15 @@ def _tokens(text: str) -> list[str]:
     return [t for t in re.split(r"[^a-z0-9ß]+", _fold(text)) if t]
 
 
+def _has_word_run(have: list[str], want: list[str]) -> bool:
+    """Why: true when the non-empty word list `want` appears in `have` as consecutive whole words."""
+    return bool(want) and any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1))
+
+
 def file_name_has_company(file_name: str, company: str) -> bool:
     """Why: the company slug must appear as whole words in the file name, so 'Foo' does not match 'CV_Foobar.pdf'."""
     want, have = _tokens(company_file_slug(company)), _tokens(Path(file_name).stem)
-    return bool(want) and any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1))
+    return _has_word_run(have, want)
 
 
 def compact(text: str) -> str:
@@ -110,9 +115,22 @@ def page_shows_title(page_text: str, title: str) -> bool:
     return found >= math.ceil(TITLE_MIN_SHARE * len(words))
 
 
+def letter_names_company(letter: str, company: str) -> bool:
+    """Why: a letter may say "MUSTER-Team" for "MUSTER IT GmbH"; it passes when it contains the company's full
+    normalized name or its first significant word (legal forms like GmbH/AG are dropped, real name words kept), as
+    whole words, ignoring case, accents and punctuation. First words under 3 characters need the full name."""
+    words = _tokens(normalize_company(company))
+    have = _tokens(letter)
+    if not words:
+        return False
+    if _has_word_run(have, words):
+        return True
+    return len(words[0]) >= 3 and words[0] in have
+
+
 def check_cover_letter(job: Job) -> None:
     """Why: a letter that does not name the target company was probably written for another employer."""
-    if job.cover_letter.strip() and not page_shows_company(job.cover_letter, job.company):
+    if job.cover_letter.strip() and not letter_names_company(job.cover_letter, job.company):
         raise PreSubmitError("cover letter does not mention the target company; not using it")
 
 

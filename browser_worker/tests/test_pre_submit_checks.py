@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from browser_worker.pre_submit_checks import (PreSubmitError, check_cover_letter, checkbox_decision,
+from browser_worker.pre_submit_checks import (PreSubmitError, check_cover_letter, checkbox_decision, letter_names_company,
                                               company_file_slug, file_name_has_company, normalize_company,
                                               page_shows_company, page_shows_title, prepared_job_files,
                                               refuse_blocked_channel, refuse_blocked_url)
@@ -157,3 +157,17 @@ def test_cover_letter_must_name_the_company():
     check_cover_letter(job.__class__(**{**job.__dict__, "cover_letter": ""}))
     with pytest.raises(PreSubmitError):
         check_cover_letter(job.__class__(**{**job.__dict__, "cover_letter": "Sehr geehrte Andere Firma AG, ..."}))
+
+
+@pytest.mark.parametrize("letter,company,expected", [
+    ("Sehr geehrtes MUSTER-Team,", "MUSTER IT GmbH", True),
+    ("Ich bewerbe mich bei der Muster IT GmbH.", "MUSTER IT GmbH", True),
+    ("Sehr geehrte Damen und Herren, bei Muster-IT ...", "MUSTER IT GmbH", True),
+    ("Sehr geehrte Andere Firma AG,", "MUSTER IT GmbH", False),
+    ("Wir lieben Musterfrau.", "MUSTER IT GmbH", False),
+    ("Sehr geehrte Damen und Herren,", "Beispiel Firma GmbH", False),
+    ("Hallo Beispiel-Team", "Beispiel Firma GmbH", True),
+])
+def test_letter_names_company(letter, company, expected):
+    """Why: the letter check accepts the company's first name word or full name, but not another company."""
+    assert letter_names_company(letter, company) is expected

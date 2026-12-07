@@ -1,15 +1,19 @@
 """Why: applies through karriere.at's native "smart bewerben" form (bewerben.karriere.at), guest mode by default.
 
-UPSTREAM: AdapterContext; form structure learned from a live read-only visit: "Als Gast fortfahren" button, a CV-import
-          dialog ("Daten lieber manuell eintragen"), CV upload, Anrede/Vorname/Nachname/E-Mail/country code+phone,
-          "Sonstige Dokumente" upload, two required Datenschutz checkboxes, button "Bewerbung abschließen", and an
-          invisible reCAPTCHA. Optional Keychain login (service "huntstack-karriere", accounts "email" and "password").
-DOWNSTREAM: adapters/__init__.py. The letter goes in as a PDF under "Sonstige Dokumente" (the notes box is limited to 3000 characters).
+UPSTREAM: AdapterContext; form structure learned from a live read-only visit: cookie banner, "Als Gast fortfahren"
+          button, a CV-import dialog ("Daten lieber manuell eintragen"; it holds a third file input that disappears
+          with the dialog), CV upload (single file), Anrede/Vorname/Nachname/E-Mail/country code+phone, "Sonstige
+          Dokumente" upload (multiple files), "Anmerkungen" textarea (only after "Anmerkung hinzufügen"), one required
+          karriere.at Datenschutz checkbox, button "Bewerbung abschließen", and an invisible reCAPTCHA. Optional
+          Keychain login (service "huntstack-karriere", accounts "email" and "password").
+DOWNSTREAM: adapters/__init__.py. The letter goes in as a PDF under "Sonstige Dokumente"; if that slot is missing the
+          adapter falls back to a multi-file CV input, then the notes textarea, then CV only (noted in the result).
 
 Never creates an account. The login path is untested against the live site (guest mode is used whenever offered).
 """
 from __future__ import annotations
 
+import logging
 import re
 import time
 
@@ -20,8 +24,11 @@ from browser_worker.pre_submit_checks import compact
 from browser_worker.submit_flow import finish_application
 from browser_worker.worker_types import AdapterContext, Outcome
 
+log = logging.getLogger("huntstack.worker.karriere_at")
 KEYCHAIN_SERVICE = "huntstack-karriere"
 FORM_WAIT_SECONDS = 20
+NOTES_MAX_CHARS = 3000
+NO_LETTER_SLOT = "no cover-letter slot"
 
 
 def _form_visible(page) -> bool:
@@ -82,6 +89,61 @@ def _select_country_code(page, code: str) -> bool:
     return True
 
 
+def _file_slots(page) -> list[dict]:
+    """Why: describes the form's file inputs right now (index, multiple, label); the CV-import dropzone is skipped.
+    Re-read before each upload, because the form re-renders inputs after an upload and indexes shift."""
+    inputs = page.locator("input[type=file]")
+    slots = []
+    for i in range(inputs.count()):
+        info = inputs.nth(i).evaluate("e => ({multiple: e.multiple, label: ((e.closest('label') || {}).innerText || '')})")
+        if "reinziehen" in info["label"].lower():
+            continue
+        slots.append({"input": inputs.nth(i), "multiple": bool(info["multiple"]), "label": info["label"]})
+    return slots
+
+
+def _cv_slot(slots: list[dict]) -> dict | None:
+    """Why: the CV input is the one labelled Lebenslauf; without that label, the first single-file input."""
+    labelled = [s for s in slots if "lebenslauf" in s["label"].lower()]
+    single = [s for s in slots if not s["multiple"]]
+    return (labelled or single or slots or [None])[0]
+
+
+def _notes_textarea(page):
+    """Why: the "Anmerkungen" textarea only exists after "Anmerkung hinzufügen" is clicked; returns it or None.
+    The hidden reCAPTCHA response textarea is never a candidate."""
+    area = page.locator("textarea:not([name=g-recaptcha-response])")
+    if not area.count():
+        add = page.get_by_text("Anmerkung hinzufügen", exact=False)
+        if add.count() and add.first.is_visible():
+            add.first.click()
+            page.wait_for_timeout(500)
+    return area.first if area.count() and area.first.is_visible() else None
+
+
+def _attach_letter(ctx: AdapterContext) -> tuple[str, bool]:
+    """Why: puts the cover letter where this form variant has room for it, counting elements first so nothing waits
+    for a slot that does not exist; returns (description, cv_done): description is "" when no letter is wanted, and cv_done is True when the CV was uploaded together with the letter."""
+    page = ctx.page
+    if not ctx.files.letter_path:
+        return "", False
+    slots = _file_slots(page)
+    cv = _cv_slot(slots)
+    others = [s for s in slots if s is not cv]
+    if others:
+        others[0]["input"].set_input_files(str(ctx.files.letter_path))
+        return "letter uploaded as separate document", False
+    if cv and cv["multiple"]:
+        cv["input"].set_input_files([str(ctx.files.cv_path), str(ctx.files.letter_path)])
+        return "cv+letter uploaded together", True
+    text = ctx.job.cover_letter.strip()
+    area = _notes_textarea(page)
+    if area is not None and text and len(text) <= NOTES_MAX_CHARS:
+        area.fill(text)
+        return "letter pasted into notes", False
+    return NO_LETTER_SLOT, False
+
+
 def run(ctx: AdapterContext) -> Outcome:
     """Why: the full karriere.at flow: open form, upload CV and letter, fill contact data, apply the shared checkbox
     rule (tick required privacy boxes, untick pre-ticked opt-ins), then submit through the shared flow."""
@@ -90,18 +152,25 @@ def run(ctx: AdapterContext) -> Outcome:
     problem = _open_form(ctx)
     if problem:
         return problem
-    files = page.locator("input[type=file]")
-    if files.count() != 2:
-        return Outcome("needs_human", f"unexpected karriere.at form: {files.count()} upload fields instead of 2")
-    files.nth(0).set_input_files(str(ctx.files.cv_path))
-    if ctx.files.letter_path:
-        files.nth(1).set_input_files(str(ctx.files.letter_path))
+    # Why: letter first, because the CV upload re-renders the file inputs; slots are looked up fresh each time.
+    log.info("karriere_at: form open, %d file input(s)", len(_file_slots(page)))
+    letter, cv_done = _attach_letter(ctx)
+    if letter:
+        log.info("karriere_at: %s", letter)
+    if not cv_done:
+        slot = _cv_slot(_file_slots(page))
+        if slot is None:
+            return Outcome("needs_human", "karriere.at form has no CV upload field")
+        slot["input"].set_input_files(str(ctx.files.cv_path))
+        log.info("karriere_at: CV uploaded")
     for placeholder, value in (("Vorname", c.first_name), ("Nachname", c.last_name), ("E-Mail-Adresse", c.email)):
         page.get_by_placeholder(placeholder, exact=True).fill(value)
+        log.info("karriere_at: filled field %s", placeholder)
     code, national = split_phone(c.phone)
     if not national or not code or not _select_country_code(page, code):
         return Outcome("needs_human", "phone number missing or its country code could not be selected")
     page.get_by_placeholder("123456789", exact=True).fill(national)
+    log.info("karriere_at: filled fields phone country code, phone number")
     # Why: read back the CV upload (its file name carries the company slug) so a failed upload is caught before submit.
     wanted = compact(ctx.files.cv_path.stem)[:24]
     deadline = time.time() + 15
@@ -113,4 +182,7 @@ def run(ctx: AdapterContext) -> Outcome:
         problem = apply_checkbox_policy(box)
         if problem:
             return Outcome("needs_human", f"needs a human decision: {problem}")
-    return finish_application(ctx, page.get_by_role("button", name="Bewerbung abschließen"))
+    outcome = finish_application(ctx, page.get_by_role("button", name="Bewerbung abschließen"))
+    if letter == NO_LETTER_SLOT:
+        outcome.note += f"; {NO_LETTER_SLOT}, applied with CV only"
+    return outcome

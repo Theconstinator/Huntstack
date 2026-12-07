@@ -1,25 +1,43 @@
 <!DOCTYPE html>
-<!-- Why: offline stand-in for the karriere.at guest apply form (same labels, placeholders and flow), for tests only.
-     The job-alert box starts pre-ticked: the worker must untick it. -->
+<!-- Why: offline stand-in for the karriere.at guest apply form, structure taken from a live read-only visit (fake data only).
+     Real structure: guest step, CV-import dialog with its own file dropzone (removed with the dialog), a single-file CV
+     input that is replaced by the file name once a file is chosen (so later file-input indexes shift), a multiple-file
+     "Sonstige Dokumente" input, an "Anmerkungen" textarea that exists only after "Anmerkung hinzufügen", ONE required
+     checkbox (karriere.at Datenschutzerklärung), an invisible reCAPTCHA.
+     Query switches: ?alert=1 adds a pre-ticked job-alert box (must be unticked); ?docs=0 removes the documents input
+     (CV input then accepts several files); ?docs=0&cvsingle=1 also makes it single-file (textarea is the only slot);
+     ?docs=0&cvsingle=1&notes=0 leaves no letter slot at all. -->
 <html lang="de"><head><meta charset="utf-8"><title>Bewerbung bei Beispiel Firma GmbH</title></head>
 <body>
 <h1>Bewerbung bei Beispiel Firma GmbH</h1>
 <p>Softwareentwickler (w/m/d)</p>
 <div id="login"><button type="button" onclick="document.getElementById('login').hidden=true;document.getElementById('app').hidden=false;document.getElementById('modal').hidden=false">Als Gast fortfahren</button></div>
-<div id="modal" hidden><p>Lebenslauf hochladen, Bewerbung ausgefüllt.</p>
-  <button type="button" onclick="document.getElementById('modal').hidden=true">Daten lieber manuell eintragen</button></div>
+<div id="modal" hidden><p>Lebenslauf reinziehen oder hochladen</p><input type="file" id="dropzone" accept="application/pdf">
+  <button type="button" onclick="document.getElementById('modal').remove()">Daten lieber manuell eintragen</button></div>
 <form id="app" hidden onsubmit="return false">
-  <label>Lebenslauf hochladen <input type="file" onchange="document.getElementById('cvname').textContent=this.files[0].name"></label>
+  <div id="cvbox"><label>Lebenslauf hochladen <span>Füge deinen Lebenslauf hinzu, PDF empfohlen (Max. 8 MB)</span>
+    <input type="file" id="cvfile" accept="application/pdf, .doc, .docx"></label></div>
   <span id="cvname"></span>
   <button type="button">Neutrale Anrede</button>
   <input type="text" placeholder="Vorname"><input type="text" placeholder="Nachname"><input type="text" placeholder="E-Mail-Adresse">
   <button type="button" id="reka-popover-trigger-v-6">+43</button><input type="text" placeholder="123456789">
-  <label>Unterlagen hochladen <input type="file"></label>
-  <label><input type="checkbox" id="c1"> karriere.at Datenschutzerklärung *</label>
-  <label><input type="checkbox" id="c2"> Beispiel Firma GmbH Datenschutzerklärung *</label>
-  <label><input type="checkbox" id="c3" checked> Ich möchte Job-Alerts und den Newsletter erhalten</label>
+  <div id="docsbox"><label>Unterlagen hochladen PDF DOC JPG PNG <span>Füge Motivationsschreiben, Zeugnisse oder Sonstiges hinzu (Max. 8 MB pro Datei)</span>
+    <input type="file" id="docs" multiple accept="application/pdf, .doc, .docx"></label></div>
+  <span id="docnames"></span>
+  <div id="notesbox"><button type="button" onclick="this.insertAdjacentHTML('afterend','<textarea id=notes placeholder=&quot;Deine Anmerkungen zu Motivation, Verfügbarkeit, Gehalt und mehr ...&quot;></textarea>');this.remove()">Anmerkung hinzufügen</button></div>
+  <label id="alertbox" hidden><input type="checkbox" id="c3" checked> Ich möchte Job-Alerts und den Newsletter erhalten</label>
+  <label><input type="checkbox" id="c1"> karriere.at Datenschutzerklärung * Wir behandeln deine Daten streng vertraulich.</label>
   <button type="submit" onclick="window.__submitted=true;document.body.innerHTML='<h1>Vielen Dank</h1><p>Ihre Bewerbung wurde gesendet.</p>'">Bewerbung abschließen</button>
 </form>
 <iframe src="https://www.google.com/recaptcha/api2/anchor?size=invisible&k=test" width="256" height="60"></iframe>
 <textarea name="g-recaptcha-response" style="display:none"></textarea>
+<script>
+  const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
+  if (q.get('alert')) $('alertbox').hidden = false; else $('c3').remove();
+  if (q.get('docs') === '0') { $('docsbox').remove(); $('docnames').remove(); if (!q.get('cvsingle')) $('cvfile').multiple = true; }
+  if (q.get('notes') === '0') $('notesbox').remove();
+  window.__files = [];
+  $('cvfile').onchange = e => { window.__files.push(...[...e.target.files].map(f => f.name)); $('cvname').textContent = e.target.files[0].name; if (!e.target.multiple) $('cvbox').remove(); };
+  if ($('docs')) $('docs').onchange = e => { window.__files.push(...[...e.target.files].map(f => f.name)); $('docnames').textContent = [...e.target.files].map(f => f.name).join(', '); };
+</script>
 </body></html>

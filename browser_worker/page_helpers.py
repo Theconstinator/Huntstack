@@ -6,11 +6,13 @@ DOWNSTREAM: submit_flow.py and every adapter in adapters/.
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Optional
 
 from browser_worker.pre_submit_checks import checkbox_decision, refuse_blocked_url
 
+log = logging.getLogger("huntstack.worker")
 COOKIE_REJECT = re.compile(r"^(alle\s+ablehnen|ablehnen|nur\s+(notwendige|erforderliche|essenzielle|essentielle)\b.*|"
                            r"reject(\s+all)?|decline(\s+all)?|deny(\s+all)?|necessary\s+only)$", re.I)
 
@@ -95,8 +97,12 @@ def apply_checkbox_policy(box) -> Optional[str]:
         return f"checkbox: {label[:60]}"
     if decision == "tick":
         box.check(force=True)
+        log.info("checkbox ticked: %s", label[:60])
     elif box.is_checked():
         box.uncheck(force=True)
+        log.info("checkbox unticked: %s", label[:60])
+    else:
+        log.info("checkbox left unticked: %s", label[:60])
     return None
 
 
