@@ -6,7 +6,10 @@
      checkbox (karriere.at Datenschutzerklärung), an invisible reCAPTCHA.
      Query switches: ?alert=1 adds a pre-ticked job-alert box (must be unticked); ?docs=0 removes the documents input
      (CV input then accepts several files); ?docs=0&cvsingle=1 also makes it single-file (textarea is the only slot);
-     ?docs=0&cvsingle=1&notes=0 leaves no letter slot at all. -->
+     ?docs=0&cvsingle=1&notes=0 leaves no letter slot at all; ?emailerr=1 shows "Bitte gib eine korrekte E-Mail-Adresse ein."
+     when the e-mail field blurs unless real key presses happened in it (fill() alone leaves the error; ?emailerr=stuck
+     never accepts the value); ?steps=2 moves the privacy checkbox and "Bewerbung abschließen" to a second page reached
+     with "Nächster Schritt"; ?steps=loop never reveals the final button. -->
 <html lang="de"><head><meta charset="utf-8"><title>Bewerbung bei Beispiel Firma GmbH</title></head>
 <body>
 <h1>Bewerbung bei Beispiel Firma GmbH</h1>
@@ -15,19 +18,24 @@
 <div id="modal" hidden><p>Lebenslauf reinziehen oder hochladen</p><input type="file" id="dropzone" accept="application/pdf">
   <button type="button" onclick="document.getElementById('modal').remove()">Daten lieber manuell eintragen</button></div>
 <form id="app" hidden onsubmit="return false">
+<div id="step1">
   <div id="cvbox"><label>Lebenslauf hochladen <span>Füge deinen Lebenslauf hinzu, PDF empfohlen (Max. 8 MB)</span>
     <input type="file" id="cvfile" accept="application/pdf, .doc, .docx"></label></div>
   <span id="cvname"></span>
   <button type="button">Neutrale Anrede</button>
-  <input type="text" placeholder="Vorname"><input type="text" placeholder="Nachname"><input type="text" placeholder="E-Mail-Adresse">
+  <input type="text" placeholder="Vorname"><input type="text" placeholder="Nachname"><input type="text" placeholder="E-Mail-Adresse" id="email"><span class="field-error" id="emailerr" hidden>Bitte gib eine korrekte E-Mail-Adresse ein.</span>
   <button type="button" id="reka-popover-trigger-v-6">+43</button><input type="text" placeholder="123456789">
   <div id="docsbox"><label>Unterlagen hochladen PDF DOC JPG PNG <span>Füge Motivationsschreiben, Zeugnisse oder Sonstiges hinzu (Max. 8 MB pro Datei)</span>
     <input type="file" id="docs" multiple accept="application/pdf, .doc, .docx"></label></div>
   <span id="docnames"></span>
   <div id="notesbox"><button type="button" onclick="this.insertAdjacentHTML('afterend','<textarea id=notes placeholder=&quot;Deine Anmerkungen zu Motivation, Verfügbarkeit, Gehalt und mehr ...&quot;></textarea>');this.remove()">Anmerkung hinzufügen</button></div>
   <label id="alertbox" hidden><input type="checkbox" id="c3" checked> Ich möchte Job-Alerts und den Newsletter erhalten</label>
+</div>
+  <button type="button" id="next" hidden onclick="if(new URLSearchParams(location.search).get('steps')==='loop')return;document.getElementById('step1').hidden=true;document.getElementById('step2').hidden=false;this.hidden=true;window.__step2shown=true">Nächster Schritt</button>
+  <div id="step2">
   <label><input type="checkbox" id="c1"> karriere.at Datenschutzerklärung * Wir behandeln deine Daten streng vertraulich.</label>
   <button type="submit" onclick="window.__submitted=true;document.body.innerHTML='<h1>Vielen Dank</h1><p>Ihre Bewerbung wurde gesendet.</p>'">Bewerbung abschließen</button>
+  </div>
 </form>
 <iframe src="https://www.google.com/recaptcha/api2/anchor?size=invisible&k=test" width="256" height="60"></iframe>
 <textarea name="g-recaptcha-response" style="display:none"></textarea>
@@ -35,6 +43,17 @@
   const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
   if (q.get('alert')) $('alertbox').hidden = false; else $('c3').remove();
   if (q.get('docs') === '0') { $('docsbox').remove(); $('docnames').remove(); if (!q.get('cvsingle')) $('cvfile').multiple = true; }
+  if (q.get('steps')) { $('next').hidden = false; $('step2').hidden = true; }
+  const em = $('email');
+  if (q.get('emailerr')) {
+    let typed = false;
+    em.addEventListener('keydown', e => { if (e.key.length === 1) typed = true; });
+    em.addEventListener('blur', () => {
+      const ok = typed && q.get('emailerr') !== 'stuck' && /^\S+@\S+\.\S+$/.test(em.value);
+      $('emailerr').hidden = ok;
+      if (ok) em.removeAttribute('aria-invalid'); else em.setAttribute('aria-invalid', 'true');
+    });
+  }
   if (q.get('notes') === '0') $('notesbox').remove();
   window.__files = [];
   $('cvfile').onchange = e => { window.__files.push(...[...e.target.files].map(f => f.name)); $('cvname').textContent = e.target.files[0].name; if (!e.target.multiple) $('cvbox').remove(); };

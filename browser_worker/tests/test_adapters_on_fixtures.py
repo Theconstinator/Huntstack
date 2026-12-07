@@ -134,3 +134,44 @@ def test_wrong_company_on_page_is_not_submitted():
     """Why: a form of another employer is never submitted."""
     r = run_fixture("personio", dry_run=False, query="?turnstile=passed", company="Ganz Andere Firma GmbH")
     assert r.outcome.status == "needs_human" and not r.submitted
+
+
+def test_karriere_typed_email_clears_the_blur_validation():
+    """Why: typing with key presses and a blur satisfies the form's own e-mail validation, so no error remains."""
+    r = run_fixture("karriere", dry_run=True, query="?emailerr=1", probe="[emailerr.hidden, email.value]")
+    assert r.outcome.status == "filled_dry_run" and "validation errors" not in r.outcome.note
+    assert r.probe == [True, "max.mustermann@example.com"]
+
+
+def test_karriere_persistent_email_error_needs_human_on_a_real_run():
+    """Why: an error that survives the retry stops a real run before the submit click, with the error text."""
+    r = run_fixture("karriere", dry_run=False, query="?emailerr=stuck")
+    assert r.outcome.status == "needs_human" and "Bitte gib eine korrekte" in r.outcome.note
+    assert len(r.outcome.note) <= 140 and not r.submitted and r.journal == []
+
+
+def test_karriere_persistent_email_error_is_noted_in_dry_run():
+    """Why: a dry run still reports filled_dry_run but shows the owner the remaining validation error in the note."""
+    r = run_fixture("karriere", dry_run=True, query="?emailerr=stuck")
+    assert r.outcome.status == "filled_dry_run" and "validation errors: " in r.outcome.note and not r.submitted
+
+
+def test_karriere_two_step_dry_run_reaches_the_final_page_and_stops_before_submit():
+    """Why: "Nächster Schritt" sends nothing, so dry run goes through it, ticks the consent box on the next page and
+    stops right before the final submit."""
+    r = run_fixture("karriere", dry_run=True, query="?steps=2", probe="[window.__step2shown === true, c1.checked]")
+    assert r.outcome.status == "filled_dry_run" and not r.submitted and r.journal == []
+    assert r.probe == [True, True]
+
+
+def test_karriere_two_step_real_run_journals_only_the_final_click():
+    """Why: the submit journal is written once, around the final click, not around the navigation step (S-guards)."""
+    r = run_fixture("karriere", dry_run=False, query="?steps=2")
+    assert r.outcome.status == "applied" and r.submitted and r.journal == CLICKED
+
+
+def test_karriere_steps_that_never_reach_the_final_button_need_human():
+    """Why: at most 3 navigation steps; if the final button never shows, a human takes over."""
+    r = run_fixture("karriere", dry_run=False, query="?steps=loop")
+    assert r.outcome.status == "needs_human" and "multi-step form not completed" in r.outcome.note
+    assert not r.submitted and r.journal == []

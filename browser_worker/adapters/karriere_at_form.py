@@ -4,8 +4,8 @@ UPSTREAM: AdapterContext; form structure learned from a live read-only visit: co
           button, a CV-import dialog ("Daten lieber manuell eintragen"; it holds a third file input that disappears
           with the dialog), CV upload (single file), Anrede/Vorname/Nachname/E-Mail/country code+phone, "Sonstige
           Dokumente" upload (multiple files), "Anmerkungen" textarea (only after "Anmerkung hinzufügen"), one required
-          karriere.at Datenschutz checkbox, button "Bewerbung abschließen", and an invisible reCAPTCHA. Optional
-          Keychain login (service "huntstack-karriere", accounts "email" and "password").
+          karriere.at Datenschutz checkbox, button "Bewerbung abschließen" (or, in a two-step variant, "Nächster
+          Schritt" first), and an invisible reCAPTCHA. Optional Keychain login (service "huntstack-karriere", accounts "email" and "password").
 DOWNSTREAM: adapters/__init__.py. The letter goes in as a PDF under "Sonstige Dokumente"; if that slot is missing the
           adapter falls back to a multi-file CV input, then the notes textarea, then CV only (noted in the result).
 
@@ -19,7 +19,7 @@ import time
 
 import keyring
 
-from browser_worker.page_helpers import apply_checkbox_policy, open_page, page_text, settle, split_phone
+from browser_worker.page_helpers import apply_checkbox_policy, open_page, page_text, settle, split_phone, type_into
 from browser_worker.pre_submit_checks import compact
 from browser_worker.submit_flow import finish_application
 from browser_worker.worker_types import AdapterContext, Outcome
@@ -144,6 +144,17 @@ def _attach_letter(ctx: AdapterContext) -> tuple[str, bool]:
     return NO_LETTER_SLOT, False
 
 
+def _apply_checkboxes(page) -> str | None:
+    """Why: the shared checkbox rule on every checkbox of the current page or step; returns a problem text or None."""
+    for box in page.locator("input[type=checkbox]").all():
+        if box.evaluate("e => !!e.closest('[hidden]')"):
+            continue  # a later step's box; it is handled once that step is showing
+        problem = apply_checkbox_policy(box)
+        if problem:
+            return problem
+    return None
+
+
 def run(ctx: AdapterContext) -> Outcome:
     """Why: the full karriere.at flow: open form, upload CV and letter, fill contact data, apply the shared checkbox
     rule (tick required privacy boxes, untick pre-ticked opt-ins), then submit through the shared flow."""
@@ -164,12 +175,15 @@ def run(ctx: AdapterContext) -> Outcome:
         slot["input"].set_input_files(str(ctx.files.cv_path))
         log.info("karriere_at: CV uploaded")
     for placeholder, value in (("Vorname", c.first_name), ("Nachname", c.last_name), ("E-Mail-Adresse", c.email)):
-        page.get_by_placeholder(placeholder, exact=True).fill(value)
+        # Why: typed (click, keys, Tab) so the form's own validation sees input and blur; fill() left a false
+        #      "Bitte gib eine korrekte E-Mail-Adresse ein." under a correct address.
+        if not type_into(page.get_by_placeholder(placeholder, exact=True), value):
+            return Outcome("needs_human", f"karriere.at field {placeholder} does not hold the entered value")
         log.info("karriere_at: filled field %s", placeholder)
     code, national = split_phone(c.phone)
     if not national or not code or not _select_country_code(page, code):
         return Outcome("needs_human", "phone number missing or its country code could not be selected")
-    page.get_by_placeholder("123456789", exact=True).fill(national)
+    type_into(page.get_by_placeholder("123456789", exact=True), national)
     log.info("karriere_at: filled fields phone country code, phone number")
     # Why: read back the CV upload (its file name carries the company slug) so a failed upload is caught before submit.
     wanted = compact(ctx.files.cv_path.stem)[:24]
@@ -178,11 +192,12 @@ def run(ctx: AdapterContext) -> Outcome:
         page.wait_for_timeout(500)
     if wanted not in compact(page_text(page)):
         return Outcome("needs_human", "uploaded CV file name not shown on the page; upload not confirmed")
-    for box in page.locator("input[type=checkbox]").all():
-        problem = apply_checkbox_policy(box)
-        if problem:
-            return Outcome("needs_human", f"needs a human decision: {problem}")
-    outcome = finish_application(ctx, page.get_by_role("button", name="Bewerbung abschließen"))
+    problem = _apply_checkboxes(page)
+    if problem:
+        return Outcome("needs_human", f"needs a human decision: {problem}")
+    # Why: a form variant has "Nächster Schritt" first; its checkbox and final button sit on the next page.
+    outcome = finish_application(ctx, page.get_by_role("button", name="Bewerbung abschließen"),
+                                 on_step=lambda: _apply_checkboxes(page))
     if letter == NO_LETTER_SLOT:
         outcome.note += f"; {NO_LETTER_SLOT}, applied with CV only"
     return outcome

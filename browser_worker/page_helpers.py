@@ -13,6 +13,7 @@ from typing import Optional
 from browser_worker.pre_submit_checks import checkbox_decision, refuse_blocked_url
 
 log = logging.getLogger("huntstack.worker")
+TYPING_DELAY_MS = 15
 COOKIE_REJECT = re.compile(r"^(alle\s+ablehnen|ablehnen|nur\s+(notwendige|erforderliche|essenzielle|essentielle)\b.*|"
                            r"reject(\s+all)?|decline(\s+all)?|deny(\s+all)?|necessary\s+only)$", re.I)
 
@@ -39,6 +40,21 @@ def open_page(ctx, url: str) -> None:
     refuse_blocked_url(page.url)
     dismiss_cookie_banner(page)
     ctx.deadline.check("page opened")
+
+
+def type_into(field, value: str) -> bool:
+    """Why: enters a value the way a person does (click, clear, key presses, Tab to blur) so the field's own JS
+    validation sees input and blur events, which fill() alone does not trigger; falls back to fill() when the typed
+    text did not stick, and returns whether the field now holds exactly the intended value."""
+    field.click()
+    field.fill("")
+    field.press_sequentially(value, delay=TYPING_DELAY_MS)
+    field.press("Tab")
+    if field.input_value() == value:
+        return True
+    field.fill(value)
+    field.press("Tab")
+    return field.input_value() == value
 
 
 def settle(page, timeout_ms: int = 8000) -> None:

@@ -16,8 +16,8 @@ from dataclasses import fields as dataclass_fields
 from typing import Optional
 
 from browser_worker.gateway_client import GatewayError
-from browser_worker.page_helpers import apply_checkbox_policy, open_page, settle
-from browser_worker.submit_flow import finish_application
+from browser_worker.page_helpers import apply_checkbox_policy, open_page, settle, type_into
+from browser_worker.submit_flow import NEXT_STEP, finish_application
 from browser_worker.worker_types import AdapterContext, Candidate, Outcome
 
 CANDIDATE_SOURCES = [f.name for f in dataclass_fields(Candidate)]
@@ -62,7 +62,8 @@ _CV_LABEL = re.compile(r"lebenslauf|\bcv\b|resume|curriculum", re.I)
 _LETTER_LABEL = re.compile(r"anschreiben|cover\s*letter|motivation", re.I)
 _SUBMIT = re.compile(r"^\s*(jetzt\s+)?(bewerbung\s+)?(absenden|senden|abschicken|bewerben|abschlie(ß|ss)en|"
                      r"submit(\s+application)?|send(\s+application)?|apply(\s+now)?)\s*$", re.I)
-_NEXT = re.compile(r"^\s*(weiter|next|continue|fortfahren)\b", re.I)
+# Why: single-line text kinds are typed so the page's own validation sees the events; textarea/date use fill().
+_TYPED_KINDS = ("text", "email", "tel", "url")
 _START_DATE_LABEL = re.compile(r"verf(ü|ue)gbar|available|availability|eintritt|start|beginn|ab\s+wann", re.I)
 _APPLY_ENTRY = re.compile(r"^\s*(jetzt\s+)?(bewerben|apply(\s+now)?)\s*$", re.I)
 
@@ -203,7 +204,11 @@ def _fill_one(ctx: AdapterContext, field: dict, answer: dict) -> bool:
     value = _value_for(source, ctx)
     if not value.strip():
         return False
-    _locator(ctx.page, field).fill(value)
+    target = _locator(ctx.page, field)
+    if kind in _TYPED_KINDS:
+        type_into(target, value)
+    else:
+        target.fill(value)
     return True
 
 
@@ -247,7 +252,7 @@ def run(ctx: AdapterContext) -> Outcome:
         return problem
     submit = _find_submit(page)
     if submit is None:
-        multi = page.get_by_role("button", name=_NEXT).count()
+        multi = page.get_by_role("button", name=NEXT_STEP).count()
         return Outcome("needs_human", "multi-step form (Next button); not supported" if multi
                        else "could not identify a single submit button")
     return finish_application(ctx, submit)

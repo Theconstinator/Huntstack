@@ -11,7 +11,7 @@ import re
 from urllib.parse import urlparse, urlunparse
 
 from browser_worker.adapters.generic_form_filler import complete_remaining_fields
-from browser_worker.page_helpers import open_page
+from browser_worker.page_helpers import open_page, type_into
 from browser_worker.submit_flow import finish_application
 from browser_worker.worker_types import AdapterContext, Outcome
 
@@ -35,7 +35,7 @@ def run(ctx: AdapterContext) -> Outcome:
     for name, value in values.items():
         field = page.locator(f"input[name='{name}']")
         if value.strip() and field.count():
-            field.first.fill(value)
+            type_into(field.first, value)
     page.locator("input[name='documents.cv']").set_input_files(str(ctx.files.cv_path))
     if ctx.files.letter_path and page.locator("input[name='documents.cover-letter']").count():
         page.locator("input[name='documents.cover-letter']").set_input_files(str(ctx.files.letter_path))
