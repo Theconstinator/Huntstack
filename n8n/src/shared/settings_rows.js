@@ -18,3 +18,6 @@ const settingList = v => String(v || '').split(',').map(x => x.trim().toLowerCas
 
 // Why: Sheet cells hold booleans as the text TRUE/FALSE.
 const truthy = v => String(v).trim().toUpperCase() === 'TRUE';
+
+// Why: dry_run is "anything but FALSE is a dry run", so a missing or misspelled value never sends or submits.
+const dryRunOn = v => String(v).trim().toUpperCase() !== 'FALSE';

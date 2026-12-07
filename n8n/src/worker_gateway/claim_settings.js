@@ -4,6 +4,5 @@
 // @include shared/settings_rows.js
 const s = settingsFromRows($input.all());
 const paused = truthy(s.paused);
-// Why: dry_run is read as "anything but FALSE is a dry run", so a missing or misspelled value never submits.
-const dryRun = String(s.dry_run).trim().toUpperCase() !== 'FALSE';
+const dryRun = dryRunOn(s.dry_run);
 return { json: { settings: { paused, dry_run: dryRun }, reason: paused ? 'paused' : '' } };
