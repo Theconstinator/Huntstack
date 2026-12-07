@@ -26,7 +26,7 @@ Agent sessions tend to leave near-copies of helpers that already exist, branches
 - Any added line with real person names, email addresses (other than `@example.com`), phone numbers, CV or cover-letter text, fact-bank content, profile or job-history details, Google Drive/Doc ids anywhere except `n8n/config.json`, or API keys/tokens. Personal data lives only in the private Google Sheet/Drive and n8n credentials. Report `file:line` and the kind of data, without repeating the value.
 
 **Generated files**
-- Hand-editing `n8n/workflows/*.json` instead of changing `n8n/src/` (or `n8n/config.json`) and running `python3 n8n/build.py` is a FAIL. A workflow JSON hunk with no matching src/config change is the sign.
+- `n8n/workflows/*.json` is gitignored build output and is never committed: a staged or tracked file there is a FAIL. Run `python3 n8n/build.py` to check that the change builds.
 
 **Unnecessary code**
 - **Duplicate logic.** A new function or block that does what an existing one does. Name the existing one with `file:line`.

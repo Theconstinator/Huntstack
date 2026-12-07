@@ -34,5 +34,8 @@ __pycache__/
 *.jpeg
 n8n/config.local.json
 
+# n8n build output: carries the owner's ids, rebuilt by python3 n8n/build.py
+n8n/workflows/
+
 # Local-only private notes (never public)
 private/

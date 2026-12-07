@@ -1,0 +1,497 @@
+{
+  "_comment": "Single source of truth for the Google Sheet layout: tabs, exact header rows (row 1, in order), and the Settings/Profile keys the code reads. Defaults are generic, never personal values. Checked against n8n/src and n8n/build.py by n8n/tests/sheet_schema.test.js.",
+  "tabs": [
+    {
+      "name": "Settings",
+      "kind": "key_value",
+      "description": "Run switches, limits, recipients and Drive ids.",
+      "headers": [
+        "key",
+        "value",
+        "note"
+      ],
+      "keys": [
+        {
+          "key": "paused",
+          "default": "TRUE",
+          "required": true,
+          "asked_in_setup": false,
+          "description": "TRUE stops every workflow at its first step; setup leaves it TRUE until the owner switches it off."
+        },
+        {
+          "key": "dry_run",
+          "default": "TRUE",
+          "required": true,
+          "asked_in_setup": false,
+          "description": "Anything but FALSE keeps dry run on: Gmail drafts instead of sent mails, and the worker never clicks submit."
+        },
+        {
+          "key": "daily_cap",
+          "default": "10",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "Maximum applications per day (Applications except parked, plus Apply manually, deduplicated by id)."
+        },
+        {
+          "key": "run_cap",
+          "default": "8",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "Maximum jobs selected per Job Agent run."
+        },
+        {
+          "key": "fit_floor",
+          "default": "60",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "Minimum fit score (0-100) for a job to be tailored."
+        },
+        {
+          "key": "cost_cap_per_app",
+          "default": "0.50",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "USD spent on one job before further model calls for it are skipped."
+        },
+        {
+          "key": "excluded_companies",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Comma-separated companies never applied to."
+        },
+        {
+          "key": "excluded_keywords",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Comma-separated job-title or posting keywords that drop a job."
+        },
+        {
+          "key": "allowed_cities",
+          "default": "wien, vienna",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "Comma-separated cities or areas a job may be located in."
+        },
+        {
+          "key": "notify_email",
+          "default": "",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "Recipient of the evening summary, interview-invite alerts and (when enabled) the run report."
+        },
+        {
+          "key": "run_report_email",
+          "default": "FALSE",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "TRUE sends the per-run Job Agent report email."
+        },
+        {
+          "key": "error_report_email",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Recipient of crash alerts from the error handler; falls back to notify_email when empty."
+        },
+        {
+          "key": "candidate_name",
+          "default": "",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "Name used for signing and CV file names."
+        },
+        {
+          "key": "fact_bank_doc",
+          "default": "",
+          "required": true,
+          "asked_in_setup": false,
+          "description": "Drive id of the fact bank document (created by setup from the owner's upload)."
+        },
+        {
+          "key": "applications_folder",
+          "default": "",
+          "required": true,
+          "asked_in_setup": false,
+          "description": "Drive folder id where generated CVs and worker screenshots are stored (created by setup)."
+        },
+        {
+          "key": "template_<variant>",
+          "default": "",
+          "required": true,
+          "asked_in_setup": false,
+          "description": "Drive id of the CV template Doc for one CV variant; one row per name in Profile cv_variants (for example template_analyst).",
+          "pattern": true
+        },
+        {
+          "key": "last_gmail_check",
+          "default": "",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "ISO time of the newest mail Inbox triage processed; the workflow updates it itself."
+        },
+        {
+          "key": "triage_keywords",
+          "default": "Bewerbung, application, Absage, leider, interview, Vorstellungsgespräch, Vorstellungsgespraech, Einladung, candidate, Kandidat, Ihre Unterlagen",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "Comma-separated words one of which must appear in a mail's subject or sender name for it to be classified."
+        },
+        {
+          "key": "triage_ignore_senders",
+          "default": "github.com, noreply.github.com, ycombinator.com",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "Comma-separated sender domains or addresses Inbox triage skips before classification."
+        },
+        {
+          "key": "triage_preview",
+          "default": "FALSE",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "TRUE runs Inbox triage in preview mode: only writes the Triage preview tab, sends and changes nothing else."
+        },
+        {
+          "key": "triage_lookback_days",
+          "default": "14",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "Days of mail Inbox triage looks at in preview mode."
+        },
+        {
+          "key": "worker_llm_daily_cap",
+          "default": "50",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "Maximum model calls per day the browser worker may make through the Worker gateway."
+        }
+      ]
+    },
+    {
+      "name": "Profile",
+      "kind": "key_value",
+      "description": "Candidate description and contact data.",
+      "headers": [
+        "key",
+        "value"
+      ],
+      "keys": [
+        {
+          "key": "scoring_profile",
+          "default": "",
+          "required": true,
+          "asked_in_setup": false,
+          "description": "Description of the candidate used when scoring job fit. Filled by setup from your CVs."
+        },
+        {
+          "key": "cv_variants",
+          "default": "",
+          "required": true,
+          "asked_in_setup": false,
+          "description": "Comma-separated CV variant names the candidate has; each needs a Settings template_<variant> row. Filled by setup from your CVs."
+        },
+        {
+          "key": "cv_placeholders",
+          "default": "[]",
+          "required": true,
+          "asked_in_setup": false,
+          "description": "JSON list of template placeholders with their limits and bullet counts."
+        },
+        {
+          "key": "allowed_titles",
+          "default": "",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "Job titles the candidate may claim in generated documents; one per line. Filled by setup from your CVs."
+        },
+        {
+          "key": "banned_phrases",
+          "default": "",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "Stock phrases a cover letter must not contain; one per line, case-insensitive substrings. Optional, add later."
+        },
+        {
+          "key": "contact_first_name",
+          "default": "",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "First name used in portal forms; used by the browser worker."
+        },
+        {
+          "key": "contact_last_name",
+          "default": "",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "Last name used in portal forms; used by the browser worker."
+        },
+        {
+          "key": "contact_email",
+          "default": "",
+          "required": true,
+          "asked_in_setup": true,
+          "description": "Email used in portal forms; used by the browser worker."
+        },
+        {
+          "key": "contact_phone",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Phone number; used by the browser worker."
+        },
+        {
+          "key": "contact_city",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "City; used by the browser worker."
+        },
+        {
+          "key": "contact_postcode",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Postcode; used by the browser worker."
+        },
+        {
+          "key": "contact_country",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Country; used by the browser worker."
+        },
+        {
+          "key": "contact_linkedin",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "LinkedIn profile URL; used by the browser worker."
+        },
+        {
+          "key": "contact_salary_expectation",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Salary expectation as employers ask for it; used by the browser worker."
+        },
+        {
+          "key": "contact_notice_period",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Notice period; used by the browser worker."
+        },
+        {
+          "key": "contact_work_permit",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Work permit statement; used by the browser worker."
+        },
+        {
+          "key": "contact_german_level",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Comma-separated preference list of German levels (for example 'Muttersprache, C2'), tried in order against a select's options; used by the browser worker."
+        },
+        {
+          "key": "contact_citizenship",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Citizenship; used by the browser worker."
+        },
+        {
+          "key": "contact_available_from",
+          "default": "",
+          "required": false,
+          "asked_in_setup": true,
+          "description": "Available from, dd.mm.yyyy; empty means today; used by the browser worker."
+        }
+      ]
+    },
+    {
+      "name": "Models",
+      "kind": "table",
+      "description": "One row per model role: provider, model id, prices in USD per million tokens, extra request parameters.",
+      "headers": [
+        "role",
+        "provider",
+        "model",
+        "input_usd_mtok",
+        "output_usd_mtok",
+        "cache_read_usd_mtok",
+        "cache_write_usd_mtok",
+        "params_json",
+        "note"
+      ],
+      "example_rows": [
+        {
+          "role": "fast",
+          "provider": "anthropic",
+          "model": "claude-haiku-5-5",
+          "input_usd_mtok": 0.1,
+          "output_usd_mtok": 0.5,
+          "cache_read_usd_mtok": 0.01,
+          "cache_write_usd_mtok": 0.125,
+          "params_json": "{\"thinking\":{\"type\":\"disabled\"}}",
+          "note": "Cheap role: scoring, extraction, email classification. Example prices; check the provider's price list."
+        },
+        {
+          "role": "writer",
+          "provider": "anthropic",
+          "model": "claude-sonnet-5-5",
+          "input_usd_mtok": 2,
+          "output_usd_mtok": 10,
+          "cache_read_usd_mtok": 0.1,
+          "cache_write_usd_mtok": 2.5,
+          "params_json": "{\"thinking\":{\"type\":\"between_tools\"},\"output_config\":{\"effort\":\"medium\"}}",
+          "note": "Quality role: CV and cover letter writing and critique. Example prices; check the provider's price list."
+        }
+      ]
+    },
+    {
+      "name": "Sources",
+      "kind": "table",
+      "description": "Job board search pages to scan. karriere.at result pages are parsed without a model; other pages go to the fast model.",
+      "headers": [
+        "url",
+        "note",
+        "active"
+      ],
+      "example_rows": [
+        {
+          "url": "https://www.karriere.at/jobs/data-analyst/wien",
+          "note": "Example search: data analyst, Vienna",
+          "active": "TRUE"
+        },
+        {
+          "url": "https://www.karriere.at/jobs/business-analyst/wien",
+          "note": "Example search: business analyst, Vienna",
+          "active": "TRUE"
+        },
+        {
+          "url": "https://www.karriere.at/jobs/projektmanager/wien",
+          "note": "Example search: project manager, Vienna",
+          "active": "FALSE"
+        }
+      ]
+    },
+    {
+      "name": "Applications",
+      "kind": "table",
+      "description": "Tracker: one row per tailored application.",
+      "headers": [
+        "id",
+        "date",
+        "company",
+        "title",
+        "url",
+        "fit",
+        "best_cv",
+        "status",
+        "cv_link",
+        "cost_usd",
+        "platform",
+        "attempt",
+        "reason",
+        "cover_letter",
+        "updated_at",
+        "apply_url",
+        "cv_doc_id",
+        "worker_lock",
+        "worker_note"
+      ]
+    },
+    {
+      "name": "Apply manually",
+      "kind": "table",
+      "description": "Tailored applications the owner submits by hand.",
+      "headers": [
+        "id",
+        "date",
+        "company",
+        "title",
+        "url",
+        "fit",
+        "reason",
+        "cv_link",
+        "cover_letter",
+        "updated_at"
+      ]
+    },
+    {
+      "name": "Companies",
+      "kind": "table",
+      "description": "Per-company application and rejection counters.",
+      "headers": [
+        "company",
+        "attempts",
+        "rejections",
+        "last_applied"
+      ]
+    },
+    {
+      "name": "Log",
+      "kind": "table",
+      "description": "One row per model call: tokens and cost.",
+      "headers": [
+        "time",
+        "workflow",
+        "job_id",
+        "step",
+        "model",
+        "input_tokens",
+        "output_tokens",
+        "cost_usd",
+        "note",
+        "cache_read_tokens",
+        "cache_write_tokens"
+      ]
+    },
+    {
+      "name": "Agency report queue",
+      "kind": "table",
+      "description": "Applications, rejections, invites and info requests to report to the job agency.",
+      "headers": [
+        "date",
+        "company",
+        "title",
+        "kind",
+        "gmail_link",
+        "tracker_id"
+      ]
+    },
+    {
+      "name": "Unmatched emails",
+      "kind": "table",
+      "description": "Application-looking mails Inbox triage could not match to an Applications row.",
+      "headers": [
+        "date",
+        "from",
+        "subject",
+        "type",
+        "company",
+        "role",
+        "gmail_link"
+      ]
+    },
+    {
+      "name": "Triage preview",
+      "kind": "table",
+      "description": "Inbox triage preview mode output: what a real run would do.",
+      "headers": [
+        "date",
+        "from",
+        "subject",
+        "type",
+        "company",
+        "role",
+        "matched_application_id",
+        "planned_action"
+      ]
+    }
+  ]
+}

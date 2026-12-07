@@ -2,7 +2,7 @@
 
 WHY: n8n workflow JSON is verbose and easy to get subtly wrong (node versions, credential shapes, error
      outputs). One function per node kind keeps the workflow definitions in build.py short and consistent.
-UPSTREAM: n8n/config.json (sheet id, credential ids), n8n/src/**/*.js (Code node bodies),
+UPSTREAM: n8n/config.json (empty template) merged with n8n/config.local.json (real sheet id, credential ids; gitignored), n8n/src/**/*.js (Code node bodies),
           n8n/src/prompts/*.md (inlined into code as __PROMPT_<NAME>__ constants).
 DOWNSTREAM: n8n/build.py, which assembles workflows from these blocks and writes n8n/workflows/*.json.
 """
@@ -13,7 +13,23 @@ import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SRC = ROOT / "src"
-CFG = json.loads((ROOT / "config.json").read_text())
+
+
+def deep_merge(base, override):
+    """Why: local values replace template values key by key, so config.local.json only lists what it sets."""
+    for k, v in override.items():
+        base[k] = deep_merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return base
+
+
+def load_config(local_path=ROOT / "config.local.json"):
+    """Why: the committed template has empty ids; the owner's real ids live in the gitignored config.local.json (or the file deploy.py passes)."""
+    cfg = json.loads((ROOT / "config.json").read_text())
+    local = pathlib.Path(local_path)
+    return deep_merge(cfg, json.loads(local.read_text())) if local.exists() else cfg
+
+
+CFG = load_config()
 
 PROMPTS = {
     "__PROMPT_SCOUT__": "prompts/scout_extract_jobs_system.md",
@@ -21,6 +37,8 @@ PROMPTS = {
     "__PROMPT_TAILOR__": "prompts/tailor_cv_and_letter_system.md",
     "__PROMPT_CRITIC__": "prompts/critic_check_application_system.md",
     "__PROMPT_TRIAGE__": "prompts/classify_application_email_system.md",
+    "__PROMPT_SETUP_FACTS__": "prompts/setup_extract_fact_bank_system.md",
+    "__PROMPT_SETUP_PLACEHOLDERS__": "prompts/setup_propose_cv_placeholders_system.md",
 }
 
 
@@ -47,8 +65,10 @@ def js_source(path):
 
 
 def js(path):
-    """Why: Code nodes cannot import modules, so includes are inlined at build time, then the sheet id and prompts are filled in."""
+    """Why: Code nodes cannot import modules, so includes are inlined at build time, then the sheet id, the sheet layout and prompts are filled in."""
     text = js_source(path).replace("__SHEET_ID__", CFG["sheet_id"])
+    if "__SHEET_SCHEMA__" in text:
+        text = text.replace("__SHEET_SCHEMA__", json.dumps(json.loads((ROOT / "sheet_schema.json").read_text())))
     for token, prompt in PROMPTS.items():
         text = text.replace(token, json.dumps((SRC / prompt).read_text()))
     return text
@@ -64,8 +84,8 @@ def switch_rule(expr, key):
 
 
 def nid(workflow, name):
-    """Why: stable node ids keep rebuilt workflows diff-friendly."""
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"huntstack/{workflow}/{name}"))
+    """Why: stable node ids keep rebuilt workflows diff-friendly; the "Huntstack " name prefix is not part of the id, so renaming a workflow keeps its node ids."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"huntstack/{workflow.removeprefix('Huntstack ')}/{name}"))
 
 
 def cred(kind, node_type=None):
@@ -144,13 +164,16 @@ class Workflow:
                         credentials=cred("googleSheetsOAuth2Api"), **extra)
 
     def http(self, name, method, url, cred_kind=None, body_expr=None, headers=None, response=None,
-             batch_interval_ms=None, pagination=None, on_error="continueErrorOutput", **extra):
+             batch_interval_ms=None, pagination=None, on_error="continueErrorOutput", raw_content_type=None, **extra):
         """Why: every external call goes through here, with an error output so one failure parks one job.
-        pagination is n8n's own pagination option block, for list calls that return a next-page token."""
+        pagination is n8n's own pagination option block, for list calls that return a next-page token.
+        raw_content_type sends body_expr as a raw string with that Content-Type (Drive multipart upload) instead of JSON."""
         p = {"method": method, "url": url, "options": {"timeout": 180000}}
         if cred_kind:
             p.update({"authentication": "predefinedCredentialType", "nodeCredentialType": cred_kind})
-        if body_expr:
+        if body_expr and raw_content_type:
+            p.update({"sendBody": True, "contentType": "raw", "rawContentType": raw_content_type, "body": body_expr})
+        elif body_expr:
             p.update({"sendBody": True, "specifyBody": "json", "jsonBody": body_expr})
         if headers:
             p.update({"sendHeaders": True,
@@ -189,18 +212,18 @@ class Workflow:
             params["mode"] = "each"
         return self.add(name, "n8n-nodes-base.executeWorkflow", 1.2, params, **extra)
 
-    def webhook(self, name, path):
-        """Why: authenticated POST endpoint whose answer is sent by a Respond to Webhook node. The header-auth credential
-        is created by the owner; until then the node has none and n8n refuses to activate it (fails closed)."""
+    def webhook(self, name, path, cred_kind="workerGatewayHeaderAuth"):
+        """Why: authenticated POST endpoint whose answer is sent by a Respond to Webhook node. cred_kind is the config key of the
+        header-auth credential (worker gateway or setup); until it exists the node has none and n8n refuses to activate it (fails closed)."""
         return self.add(name, "n8n-nodes-base.webhook", 2,
                         {"httpMethod": "POST", "path": path, "authentication": "headerAuth",
                          "responseMode": "responseNode", "options": {}},
-                        credentials=cred("workerGatewayHeaderAuth", "httpHeaderAuth"))
+                        credentials=cred(cred_kind, "httpHeaderAuth"))
 
-    def respond(self, name, body_expr, code=200):
+    def respond(self, name, body_expr, code=200, **extra):
         """Why: sends the JSON answer of a webhook. code may be a number or an n8n expression (`={{ $json.code }}`)."""
         return self.add(name, "n8n-nodes-base.respondToWebhook", 1.1,
-                        {"respondWith": "json", "responseBody": body_expr, "options": {"responseCode": code}})
+                        {"respondWith": "json", "responseBody": body_expr, "options": {"responseCode": code}}, **extra)
 
     def drive_upload(self, name, file_name_expr, folder_id_expr, **extra):
         """Why: uploads the binary field `data` of the incoming item into a Drive folder."""
