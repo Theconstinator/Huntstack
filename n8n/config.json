@@ -1,5 +1,6 @@
 {
-  "_comment": "IDs only, no secrets. Credential and workflow IDs are references inside n8n, safe to publish.",
+  "_comment": "IDs and build flags only, no secrets. Credential and workflow IDs are references inside n8n, safe to publish.",
+  "schedules_enabled": true,
   "sheet_id": "1yRgzF8yUfeyKgo0u-DeSNjga0YRij4k7sZCK5-scWyA",
   "credentials": {
     "googleSheetsOAuth2Api": {

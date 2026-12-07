@@ -27,20 +27,22 @@ The router also enforces the shared rules: prompt caching on the system prompt, 
 ## Workflows
 
 - **Job Agent v0** (weekdays 08:00): finds, scores and tailors jobs, applies or lists them. Re-applying: a posting whose earlier applications were all `rejected`, at a company last applied to 30+ days ago, is tried again under a new id (`<old id>~r2`, `~r3`, ...), with a CV variant other than the rejected one (when another exists). The 3-attempts-per-company limit still applies. This lives in the Job Agent itself because only it sees the new postings, so there is no separate reapply workflow; the run report counts re-applications.
-- **Inbox triage** (weekdays 07:00, built disabled): reads Gmail received since `last_gmail_check` (a Gmail search that already pre-filters by keywords and skips ignored senders and your own mail), keeps mails whose subject or sender name has an application keyword or whose text has a strong phrase (e.g. "Ihre Bewerbung", "your application", "interview"), classifies each with the `fast` role (`rejection`, `interview_invite`, `acknowledgement`, `request_for_info`, `other`) and matches it to an `Applications` row by company name, then by sender domain (open applications first).
+- **Inbox triage** (weekdays 07:00): reads Gmail received since `last_gmail_check` (a Gmail search that already pre-filters by keywords and skips ignored senders and your own mail), keeps mails whose subject or sender name has an application keyword or whose text has a strong phrase (e.g. "Ihre Bewerbung", "your application", "interview"), classifies each with the `fast` role (`rejection`, `interview_invite`, `acknowledgement`, `request_for_info`, `other`) and matches it to an `Applications` row by company name, then by sender domain (open applications first).
   - rejections, interview invites and info requests always add an `Agency report queue` row (kinds `rejection`, `interview_invite`, `info_request`) and update the matched `Applications` row if there is one. Interview invites also email `notify_email` immediately.
   - acknowledgements add one `application` row per application (status `acknowledged`, only from drafted/applied). Mails count as the same application when the first significant company word matches, they are within 3 days, and the roles match or one is blank or contains the other; rows already in the queue count too.
   - `other` mails are ignored. `Unmatched emails` gets only job mails with no recognisable company, or with a failed classification.
   - A row already in the target status is left alone, so re-running is safe. At most 200 messages (the oldest first) are handled per run; the rest follow on the next run.
   - Preview mode (`triage_preview` = TRUE) writes only to `Triage preview` and changes nothing else, including the checkpoint. It looks back `triage_lookback_days` instead of using `last_gmail_check`.
-- **Evening summary** (weekdays 18:30, built disabled): adds jobs of today with fit at or above `fit_floor` and status `parked` to `Apply manually` if missing, then emails `notify_email`: applied or drafted today, size of the manual list with a link, today's rejections, interviews and info requests, today's `Agency report queue` counts by kind, today's model cost (from `Log`), top 3 parked reasons.
+- **Evening summary** (weekdays 18:30): adds jobs of today with fit at or above `fit_floor` and status `parked` to `Apply manually` if missing, then emails `notify_email`: applied or drafted today, size of the manual list with a link, today's rejections, interviews and info requests, today's `Agency report queue` counts by kind, today's model cost (from `Log`), top 3 parked reasons.
+
+Schedules follow `schedules_enabled` in `n8n/config.json`. A workflow also has to be activated (published) in n8n to run on schedule. Pause everything with `paused` = TRUE in `Settings`.
 
 ## Repository layout
 
 ```
 n8n/
   build.py          builds n8n/workflows/*.json from src/ and config.json
-  config.json       n8n credential and workflow ids, sheet id (references only, no secrets)
+  config.json       n8n credential and workflow ids, sheet id, schedules_enabled (references only, no secrets)
   src/              JavaScript for every Code node, one file per node
   workflows/        generated workflow JSON (do not edit by hand)
 .githooks/          pre-commit guard against secrets and personal data

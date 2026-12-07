@@ -3,7 +3,7 @@
 
 WHY: Workflows are defined here as readable Python, with Code node bodies in n8n/src/, so changes can be
      reviewed and diffed. Never hand-edit n8n/workflows/*.json; change the source and rebuild.
-UPSTREAM: n8n/workflow_building_blocks.py (node builders), n8n/config.json (ids), n8n/src/ (code, prompts).
+UPSTREAM: n8n/workflow_building_blocks.py (node builders), n8n/config.json (ids, schedules_enabled), n8n/src/ (code, prompts).
 DOWNSTREAM: n8n/workflows/*.json, uploaded to n8n Cloud.
 
 Usage: python3 n8n/build.py
@@ -20,6 +20,11 @@ def on_error_alert():
     """Why: every workflow reports crashes through the Error handler workflow once it exists."""
     wid = CFG["workflows"].get("error_handler")
     return {"errorWorkflow": wid} if wid else {}
+
+
+def schedule_disabled():
+    """Why: schedule triggers stay off unless config.json sets schedules_enabled, so re-uploads keep the owner's choice."""
+    return None if CFG.get("schedules_enabled") else True
 
 
 def llm_router():
@@ -60,7 +65,7 @@ def job_agent():
     w = Workflow("Job Agent v0", on_error_alert())
     w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
     w.add("Weekdays 08:00", "n8n-nodes-base.scheduleTrigger", 1.2,
-          {"rule": {"interval": [{"field": "cronExpression", "expression": "0 8 * * 1-5"}]}}, disabled=True)
+          {"rule": {"interval": [{"field": "cronExpression", "expression": "0 8 * * 1-5"}]}}, disabled=schedule_disabled())
     w.sheet_read("Read Settings", "Settings")
     w.code("Settings object", "shared/settings_rows_to_object.js")
     reads = [w.sheet_read(f"Read {tab}", tab, executeOnce=True, alwaysOutputData=True)
@@ -185,7 +190,7 @@ def inbox_triage():
     w = Workflow("Inbox triage", on_error_alert())
     w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
     w.add("Weekdays 07:00", "n8n-nodes-base.scheduleTrigger", 1.2,
-          {"rule": {"interval": [{"field": "cronExpression", "expression": "0 7 * * 1-5"}]}}, disabled=True)
+          {"rule": {"interval": [{"field": "cronExpression", "expression": "0 7 * * 1-5"}]}}, disabled=schedule_disabled())
     w.sheet_read("Read Settings", "Settings")
     w.code("Settings object", "shared/settings_rows_to_object.js")
     reads = [w.sheet_read(f"Read {tab}", tab, executeOnce=True, alwaysOutputData=True)
@@ -237,7 +242,7 @@ def evening_summary():
     w = Workflow("Evening summary", on_error_alert())
     w.add("Run manually", "n8n-nodes-base.manualTrigger", 1, {})
     w.add("Weekdays 18:30", "n8n-nodes-base.scheduleTrigger", 1.2,
-          {"rule": {"interval": [{"field": "cronExpression", "expression": "30 18 * * 1-5"}]}}, disabled=True)
+          {"rule": {"interval": [{"field": "cronExpression", "expression": "30 18 * * 1-5"}]}}, disabled=schedule_disabled())
     w.sheet_read("Read Settings", "Settings")
     w.code("Settings object", "shared/settings_rows_to_object.js")
     reads = [w.sheet_read(f"Read {tab}", tab, executeOnce=True, alwaysOutputData=True)
