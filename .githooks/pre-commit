@@ -3,7 +3,7 @@
 fail=0
 for f in $(git diff --cached --name-only --diff-filter=ACM); do
   case "$f" in
-    .env.example) ;;
+    .env.example|*/.env.example) ;;
     .env|.env.*|*/.env|*/.env.*) echo "BLOCKED: $f is a secrets file"; fail=1 ;;
   esac
 done
@@ -12,7 +12,7 @@ if git diff --cached -U0 -- . ':!.githooks' | grep -E '^\+' | grep -Eq 'sk-ant-[
   fail=1
 fi
 # Personal data: no email addresses (except placeholders) and no document files.
-if git diff --cached -U0 -- . ':!.githooks' | grep -E '^\+' | grep -Eo '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' | grep -Evq '@(example\.com|users\.noreply\.github\.com)$'; then
+if git diff --cached -U0 -- . ':!.githooks' | grep -E '^\+' | sed 's/^+//' | grep -Eo '[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' | grep -Evq '@(example\.com|users\.noreply\.github\.com)$'; then
   echo "BLOCKED: staged changes contain an email address. Keep personal data in the Google Sheet, not the repo."
   fail=1
 fi
