@@ -45,7 +45,7 @@ function allowedTitles(ctx) {
 function tailorSystem(ctx) {
   const rules = cvPlaceholders(ctx).map(p => `- ${p.key}: ` + (p.bullets
     ? `exactly ${p.bullets} bullets, ${p.rule}`
-    : `at most ${p.max_chars} characters, ${p.rule}`)).join('\n');
+    : `at most ${p.max_chars} characters (aim for about ${Math.floor(p.max_chars * 0.9)}), ${p.rule}`)).join('\n');
   return __PROMPT_TAILOR__.replace('{{PLACEHOLDER_RULES}}', rules).replace('{{LETTER_LIMIT}}', LETTER_LIMIT)
     .replace('{{ALLOWED_TITLES}}', allowedTitles(ctx)) + '\n' + ctx.fact_bank;
 }
@@ -130,6 +130,22 @@ function tailorCall(ctx, job, costSoFar, step, extra) {
 // Why: bullets must not carry their own symbols; the template paragraph already is a bullet.
 function bulletLines(value) {
   return String(value || '').split('\n').map(s => s.replace(/^\s*(?:[-*•–]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+}
+
+// Why: a field a few characters over its limit (live case: 71 of 70) should be trimmed, not parked; up to 15% over is trimmed
+//      at the last word boundary with trailing separators dropped, and anything longer still fails the length check.
+//      Only fields with max_chars are touched: bullets have counts, cover letters are never cut.
+function trimOverlong(ctx, t) {
+  const out = { ...t };
+  for (const p of cvPlaceholders(ctx)) {
+    const v = typeof out[p.key] === 'string' ? out[p.key] : '';
+    if (!p.max_chars || v.length <= p.max_chars || v.length > p.max_chars * 1.15) continue;
+    let cut = v.slice(0, p.max_chars);
+    if (!/\s/.test(v[p.max_chars])) cut = cut.replace(/\s*\S*$/, '');
+    cut = cut.replace(/[\s|,\-:;–]+$/, '');
+    if (cut) out[p.key] = cut;
+  }
+  return out;
 }
 
 // Why: deterministic checks the model cannot talk its way around (lengths, bullet counts, banned

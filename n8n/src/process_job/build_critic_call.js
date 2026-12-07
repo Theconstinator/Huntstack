@@ -5,5 +5,5 @@ const { job, ctx, llm, cost_so_far } = $json;
 const state = { ...$json.state };
 if (state.duplicate) return { json: { noop: true, job, ctx, state, cost_so_far } };
 if (!llm.ok) { state.stop = `tailoring failed: ${llm.error}`; return { json: { noop: true, job, ctx, state, cost_so_far } }; }
-state.draft = llm.data;
+state.draft = trimOverlong(ctx, llm.data);
 return { json: { ...criticCall(ctx, job, state.draft, cost_so_far), job, ctx, state } };
