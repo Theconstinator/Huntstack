@@ -46,13 +46,16 @@ function unescapeUrls(html) {
   return String(html || '').replace(/\\u002f/gi, '/').replace(/\\\//g, '/').replace(/\\u0026|&amp;/gi, '&');
 }
 
-// Why: returns { channel, apply_url } from the raw posting HTML and the posting URL. Order: karriere.at "apply with profile" flag,
-//      the structured apply URL, the posting URL itself, any ATS link in the page, a mailto link, the apply URL on an unknown
+// Why: returns { channel, apply_url } from the raw posting HTML and the posting URL. Order: karriere.at "apply with profile" flag
+//      (only when its apply URL has no host or a karriere.at host), the structured apply URL, the posting URL itself, any ATS link in the page, a mailto link, the apply URL on an unknown
 //      host (company form), the posting on a non-board host (company page), else unknown.
 function detectApplyChannel(html, jobUrl) {
   const text = unescapeUrls(html);
   const applyUrl = (text.match(APPLY_URL_JSON) || [])[1] || '';
-  if (SMART_APPLY_JSON.test(text)) return { channel: 'karriere_at', apply_url: applyUrl || jobUrl };
+  if (SMART_APPLY_JSON.test(text)) {
+    const host = urlHost(applyUrl);
+    if (!host || /(?:^|\.)karriere\.at$/.test(host)) return { channel: 'karriere_at', apply_url: applyUrl || jobUrl };
+  }
   const fromApply = channelForUrl(applyUrl);
   if (fromApply) return { channel: fromApply, apply_url: applyUrl };
   const fromJob = channelForUrl(jobUrl);
