@@ -4,6 +4,7 @@
 // DOWNSTREAM: "LLM Router (extract jobs)" for pages that need a model; normalize_and_filter_jobs.js reads
 //             `parsed_jobs` and `page_errors` from this node's first item.
 // @include shared/html_to_text.js
+// @include shared/url_parts.js
 
 // Why: karriere.at lists jobs as <li class="m-jobsList__item"> blocks with stable class names.
 function parseKarriere(html) {
@@ -16,7 +17,7 @@ function parseKarriere(html) {
     const snippet = (block.match(/m-jobListSummary__text[^>]*>([^<]+)</) || [])[1] || '';
     jobs.push({
       company: htmlToText(company), title: htmlToText(link[2]), city: locations[0] || '', locations,
-      url: link[1].startsWith('http') ? link[1] : 'https://www.karriere.at' + link[1],
+      url: absoluteUrl(link[1], 'https://www.karriere.at/'),
       snippet: htmlToText(snippet).slice(0, 300),
     });
   }
@@ -42,7 +43,7 @@ $input.all().forEach((it, i) => {
   if (jobs.length) { parsed.push(...jobs); return; }
   llmCalls.push({
     model_cfg: ctx.models.fast, system: __PROMPT_SCOUT__,
-    user: `Page origin: ${new URL(url).origin}\n\n${htmlToText(html).slice(0, 40000)}`,
+    user: `Page origin: ${urlOrigin(url)}\n\n${htmlToText(html).slice(0, 40000)}`,
     schema: SCHEMA, max_tokens: 4000,
     workflow: 'Job Agent v0', job_id: '', step: 'extract jobs', cost_so_far: 0, cost_cap: 0,
   });

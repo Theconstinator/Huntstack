@@ -1,8 +1,9 @@
 // WHY: The one place that decides HOW a posting is applied for (karriere.at form, Personio, rexx, ... or email/LinkedIn/unknown) and
 //      which channels the local browser worker may automate. Change a host pattern or the automatable list here only.
-// UPSTREAM: none (pure functions over the raw posting HTML and the posting URL).
+// UPSTREAM: shared/url_parts.js (urlHost); input is the raw posting HTML and the posting URL.
 // DOWNSTREAM: job_agent/extract_job_descriptions.js (sets job.channel, job.apply_url, job.automatable); the Phase 3 worker gateway
 //             reads the resulting `platform` column, not this file.
+// @include shared/url_parts.js
 
 // Why: channels the browser worker can fill. LinkedIn and StepStone are never automated (their terms ban bots);
 //      workday, erecruiter and successfactors need a separate account per employer, so they stay manual.
@@ -33,14 +34,9 @@ const AGGREGATOR_HOST = /(?:^|\.)(?:karriere\.at|stepstone\.\w+|linkedin\.com|in
 const APPLY_URL_JSON = /\\?"applyUrl\\?"\s*:\s*\\?"([^"\\]+)/;
 const SMART_APPLY_JSON = /\\?"isSmartApplyJob\\?"\s*:\s*true/;
 
-// Why: lowercase host of a URL, or '' if it is not a URL.
-function hostOf(url) {
-  try { return new URL(String(url)).hostname.toLowerCase(); } catch (e) { return ''; }
-}
-
 // Why: channel for one URL, or '' when its host is on no list.
 function channelForUrl(url) {
-  const host = hostOf(url);
+  const host = urlHost(url);
   const hit = CHANNEL_HOSTS.find(([, re]) => re.test(host));
   return hit ? hit[0] : '';
 }
@@ -65,9 +61,9 @@ function detectApplyChannel(html, jobUrl) {
     const c = channelForUrl(u);
     if (c && !SOCIAL_CHANNELS.includes(c)) return { channel: c, apply_url: u };
   }
-  if (applyUrl && hostOf(applyUrl) && !AGGREGATOR_HOST.test(hostOf(applyUrl))) return { channel: 'company_form', apply_url: applyUrl };
+  if (applyUrl && urlHost(applyUrl) && !AGGREGATOR_HOST.test(urlHost(applyUrl))) return { channel: 'company_form', apply_url: applyUrl };
   if (/mailto:/i.test(text)) return { channel: 'email', apply_url: '' };
-  const jobHost = hostOf(jobUrl);
+  const jobHost = urlHost(jobUrl);
   if (jobHost && !AGGREGATOR_HOST.test(jobHost)) return { channel: 'company_form', apply_url: jobUrl };
   return { channel: 'unknown', apply_url: '' };
 }
