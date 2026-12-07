@@ -91,6 +91,7 @@ def job_agent():
     w.add("Loop over jobs", "n8n-nodes-base.splitInBatches", 3, {"batchSize": 1, "options": {}})
     w.call_workflow("Process one job", "process_job", onError="continueRegularOutput")
     w.code("Build run report", "job_agent/build_run_report.js")
+    w.is_true("Send run report?", "$('Settings object').first().json.settings.run_report_email === true")
     w.http("Send run report", "POST", f"{GMAIL_API}/messages/send", cred_kind="gmailOAuth2",
            body_expr="={{ JSON.stringify({ raw: $json.raw }) }}", on_error="stopWorkflow")
 
@@ -106,7 +107,8 @@ def job_agent():
     w.link("Loop over jobs", "Build run report", out=0)  # done
     w.link("Loop over jobs", "Process one job", out=1)   # next job
     w.link("Process one job", "Loop over jobs")
-    w.link("Build run report", "Send run report")
+    w.link("Build run report", "Send run report?")
+    w.link("Send run report?", "Send run report", out=0)  # true sends; false (run_report_email off, the default) ends silently; the evening summary covers the day
     return w
 
 

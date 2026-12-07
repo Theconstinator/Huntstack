@@ -1,7 +1,7 @@
 // WHY: One email per run with the counts, total cost and why jobs were parked, so the run can be judged
 //      without opening n8n.
 // UPSTREAM: "Loop over jobs" done output only (one summary per processed job). Reads stats from normalize_and_filter_jobs.js and select_jobs_to_apply.js.
-// DOWNSTREAM: "Send run report" (Gmail API).
+// DOWNSTREAM: "Send run report?" IF (Settings `run_report_email`, default FALSE), then "Send run report" (Gmail API).
 // @include shared/gmail_raw_message.js
 // @include shared/optional_node.js
 const ctx = firstJson('Load run context').ctx;

@@ -6,6 +6,7 @@ const s = settingsFromRows($input.all());
 s.paused = truthy(s.paused);
 s.dry_run = truthy(s.dry_run);
 s.triage_preview = truthy(s.triage_preview);
+s.run_report_email = truthy(s.run_report_email); // Why: missing or empty means FALSE, so the per-run report is opt-in.
 for (const k of ['daily_cap', 'run_cap', 'fit_floor', 'cost_cap_per_app']) s[k] = Number(s[k]);
 if (s.paused) return [];
 return [{ json: { settings: s } }];

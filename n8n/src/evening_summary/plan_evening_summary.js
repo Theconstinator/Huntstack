@@ -39,12 +39,13 @@ const needReply = apps.filter(r => r.status === 'info_requested' && isToday(r.up
 const queueToday = allJson('Read Agency report queue').filter(r => isToday(r.date));
 const queueCount = kind => queueToday.filter(r => r.kind === kind).length;
 const costToday = log.filter(r => isToday(r.time)).reduce((a, r) => a + Number(r.cost_usd || 0), 0);
+const parkedToday = apps.filter(r => r.status === 'parked' && isToday(r.updated_at));
 const reasons = {};
-for (const r of apps.filter(r => r.status === 'parked' && isToday(r.updated_at))) {
+for (const r of parkedToday) {
   const k = String(r.reason || 'no reason').replace(/\d+(\.\d+)?/g, '#').slice(0, 120);
   reasons[k] = (reasons[k] || 0) + 1;
 }
-const topReasons = Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 3);
+const topReasons = Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 5);
 const text = [
   `Evening summary ${today}`, '',
   `Applied or drafted today: ${applied.length}`, ...applied.map(line), '',
@@ -56,7 +57,7 @@ const text = [
   `Employer asked for information today: ${needReply.length}`, ...needReply.map(line), '',
   `Agency report queue today: ${queueCount('application')} applications sent, ${queueCount('rejection')} rejections, ${queueCount('interview_invite')} invites, ${queueCount('info_request')} info requests`, '',
   `Model cost today: $${costToday.toFixed(4)}`, '',
-  'Top parked reasons today:', ...(topReasons.length ? topReasons.map(([r, n]) => `- ${n}x ${r}`) : ['- none']),
+  `Parked today: ${parkedToday.length} (top reasons):`, ...(topReasons.length ? topReasons.map(([r, n]) => `- ${n}x ${r}`) : ['- none']),
 ].join('\n');
 return [...manualRows.map(r => ({ json: r })),
   { json: { _target: 'email', raw: buildRawMessage({ to: s.notify_email, subject: `Huntstack evening summary ${today}`, text }) } }];
