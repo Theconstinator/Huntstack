@@ -9,7 +9,10 @@
      ?docs=0&cvsingle=1&notes=0 leaves no letter slot at all; ?emailerr=1 shows "Bitte gib eine korrekte E-Mail-Adresse ein."
      when the e-mail field blurs unless real key presses happened in it (fill() alone leaves the error; ?emailerr=stuck
      never accepts the value); ?steps=2 moves the privacy checkbox and "Bewerbung abschließen" to a second page reached
-     with "Nächster Schritt"; ?steps=loop never reveals the final button. -->
+     with "Nächster Schritt"; ?steps=loop never reveals the final button. With ?steps=2 the second page also asks the
+     employer's required screening questions (start date, salary, German level select, citizenship; the "*" is only in
+     the label text, and one has the required attribute) and an optional referral question; ?datetype=1 makes the start date
+     a type=date input; ?extraq=1 adds a required question no Profile key answers. -->
 <html lang="de"><head><meta charset="utf-8"><title>Bewerbung bei Beispiel Firma GmbH</title></head>
 <body>
 <h1>Bewerbung bei Beispiel Firma GmbH</h1>
@@ -33,6 +36,14 @@
 </div>
   <button type="button" id="next" hidden onclick="if(new URLSearchParams(location.search).get('steps')==='loop')return;document.getElementById('step1').hidden=true;document.getElementById('step2').hidden=false;this.hidden=true;window.__step2shown=true">Nächster Schritt</button>
   <div id="step2">
+  <div id="questions">
+    <label for="startdate">Wann möchtest du bei uns beginnen?*</label><input id="startdate" type="text" placeholder="TT.MM.JJJJ">
+    <label for="salary">Wie ist dein Gehaltswunsch (Jahresbruttogehalt auf Vollzeitbasis)?*</label><input id="salary" type="text" required>
+    <label for="german">Wie bewertest du deine Deutschkenntnisse?*</label><select id="german"><option value="">Auswählen...</option><option value="1">A2 - Grundkenntnisse</option><option value="2">B2 - Gute Kenntnisse</option><option value="3">C2 - Muttersprache oder verhandlungssicher</option></select>
+    <label for="citizen">Bitte gib hier deine Staatsbürgerschaft an.*</label><input id="citizen" type="text">
+    <label for="referral">Im Falle einer Mitarbeiterempfehlung: Wer hat uns empfohlen?</label><input id="referral" type="text">
+    <div id="extraq"><label for="extra">Welche Programmiersprache bevorzugst du?*</label><input id="extra" type="text"></div>
+  </div>
   <label><input type="checkbox" id="c1"> karriere.at Datenschutzerklärung * Wir behandeln deine Daten streng vertraulich.</label>
   <button type="submit" onclick="window.__submitted=true;document.body.innerHTML='<h1>Vielen Dank</h1><p>Ihre Bewerbung wurde gesendet.</p>'">Bewerbung abschließen</button>
   </div>
@@ -43,6 +54,8 @@
   const q = new URLSearchParams(location.search), $ = id => document.getElementById(id);
   if (q.get('alert')) $('alertbox').hidden = false; else $('c3').remove();
   if (q.get('docs') === '0') { $('docsbox').remove(); $('docnames').remove(); if (!q.get('cvsingle')) $('cvfile').multiple = true; }
+  if (q.get('steps') !== '2') $('questions').remove(); else if (!q.get('extraq')) $('extraq').remove();
+  if (q.get('datetype')) $('startdate').type = 'date';
   if (q.get('steps')) { $('next').hidden = false; $('step2').hidden = true; }
   const em = $('email');
   if (q.get('emailerr')) {

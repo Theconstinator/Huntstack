@@ -76,7 +76,7 @@ not deliberately tick is unticked.
 ### Other fields
 
 The generic filler asks the gateway's LLM (role `fast`) which candidate key answers each field; it never sees the values.
-A notice period is never typed into a start-date field (Personio `available_from` stays empty; required -> `needs_human`).
+A notice period is never typed into a start-date field. A required start date is answered from `contact_available_from`, default today (the owner's stated availability); optional ones stay empty.
 If the gateway answers 429 (daily LLM cap) the job ends `needs_human` with the note "llm daily cap reached". A form that
 needs an emailed verification code is not supported and ends `needs_human`.
 

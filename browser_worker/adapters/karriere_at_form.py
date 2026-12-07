@@ -21,6 +21,7 @@ import keyring
 
 from browser_worker.page_helpers import apply_checkbox_policy, open_page, page_text, settle, split_phone, type_into
 from browser_worker.pre_submit_checks import compact
+from browser_worker.screening_questions import answer_screening_questions
 from browser_worker.submit_flow import finish_application
 from browser_worker.worker_types import AdapterContext, Outcome
 
@@ -155,6 +156,13 @@ def _apply_checkboxes(page) -> str | None:
     return None
 
 
+def _answer_questions_and_tick_boxes(ctx: AdapterContext) -> str | None:
+    """Why: what every page or step of the form needs: the employer's screening questions answered from the Profile
+    (unknown ones stay empty for the required-field guard) and the shared checkbox rule; returns a problem text or None."""
+    answer_screening_questions(ctx)
+    return _apply_checkboxes(ctx.page)
+
+
 def run(ctx: AdapterContext) -> Outcome:
     """Why: the full karriere.at flow: open form, upload CV and letter, fill contact data, apply the shared checkbox
     rule (tick required privacy boxes, untick pre-ticked opt-ins), then submit through the shared flow."""
@@ -192,12 +200,12 @@ def run(ctx: AdapterContext) -> Outcome:
         page.wait_for_timeout(500)
     if wanted not in compact(page_text(page)):
         return Outcome("needs_human", "uploaded CV file name not shown on the page; upload not confirmed")
-    problem = _apply_checkboxes(page)
+    problem = _answer_questions_and_tick_boxes(ctx)
     if problem:
         return Outcome("needs_human", f"needs a human decision: {problem}")
     # Why: a form variant has "Nächster Schritt" first; its checkbox and final button sit on the next page.
     outcome = finish_application(ctx, page.get_by_role("button", name="Bewerbung abschließen"),
-                                 on_step=lambda: _apply_checkboxes(page))
+                                 on_step=lambda: _answer_questions_and_tick_boxes(ctx))
     if letter == NO_LETTER_SLOT:
         outcome.note += f"; {NO_LETTER_SLOT}, applied with CV only"
     return outcome

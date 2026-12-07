@@ -1,12 +1,13 @@
 """Why: checks that the generic filler picks the submit button of the form it filled, and still refuses to guess
 when that form itself is ambiguous or no form holds the fields.
 
-UPSTREAM: browser_worker.adapters.generic_form_filler (collect_fields, _find_submit). DOWNSTREAM: pytest.
+UPSTREAM: browser_worker.adapters.generic_form_filler (scan_fields via screening_questions, _find_submit). DOWNSTREAM: pytest.
 """
 import pytest
 from playwright.sync_api import sync_playwright
 
-from browser_worker.adapters.generic_form_filler import _find_submit, collect_fields
+from browser_worker.adapters.generic_form_filler import _find_submit
+from browser_worker.screening_questions import scan_fields
 
 APPLY_FORM = "<form id=apply><label>Email <input name=email></label><button type=submit>Bewerbung absenden</button>{extra}</form>"
 SEARCH_FORM = "<form id=search><button type=submit>Senden</button></form>"
@@ -24,7 +25,7 @@ def page():
 def submit_for(page, html):
     """Why: loads the layout, tags the fields like the adapter does, and returns the chosen button's form id."""
     page.set_content(html)
-    collect_fields(page)
+    scan_fields(page)
     button = _find_submit(page)
     return None if button is None else button.evaluate("b => b.form ? b.form.id : ''")
 

@@ -3,7 +3,8 @@
      question the worker cannot answer (needs_human); careers=1 removes the job title (generic careers page);
      pretick=1 adds a pre-ticked optional box of unknown purpose (must end unticked); reject=1 makes submit show a
      validation error instead of a confirmation; disabled=1 disables the submit button; entry=1 replaces the form
-     with a posting page whose only "Bewerben" control is a submit button of another form (must not be clicked). -->
+     with a posting page whose only "Bewerben" control is a submit button of another form (must not be clicked);
+     radio=1 adds a required group of unlabeled radios (values Germany, Austria; Austria is the second) under a legend. -->
 <html lang="en"><head><meta charset="utf-8"><title>Careers at Beispiel Firma GmbH</title></head>
 <body>
 <h1>Apply to Beispiel Firma GmbH</h1>
@@ -26,6 +27,8 @@
 const q = location.search;
 if (q.includes('extra=1')) document.getElementById('extra').innerHTML =
   '<label for="x">Do you hold a valid forklift licence? *</label><input id="x" type="text" required>';
+if (q.includes('radio=1')) document.getElementById('extra').innerHTML =
+  '<fieldset><legend>Country of residence *</legend><input type="radio" name="res" id="r_de" value="Germany" required><input type="radio" name="res" id="r_at" value="Austria"></fieldset>';
 if (q.includes('careers=1')) document.getElementById('title').remove();
 if (q.includes('pretick=1')) document.getElementById('pretick').innerHTML =
   '<label><input type="checkbox" id="age" checked> Ich bin über 18 Jahre alt</label>';

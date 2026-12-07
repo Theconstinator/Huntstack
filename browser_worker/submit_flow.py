@@ -7,7 +7,8 @@ UPSTREAM: an AdapterContext whose form an adapter has already filled (ctx.dry_ru
 DOWNSTREAM: every adapter in adapters/ ends by calling finish_application(); worker_main.py uses outcome_after_click().
 
 Before the final click (and before reporting filled_dry_run) it also steps through "Nächster Schritt"/"Weiter"/"Next"
-navigation buttons (never a submit; allowed in dry run because they send nothing) and scans for visible validation errors.
+navigation buttons (never a submit; allowed in dry run because they send nothing), scans for visible validation
+errors, and refuses to go on while a visible required field is still empty.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from browser_worker.captcha_detection import detect_captchas
 from browser_worker.page_helpers import page_text, settle, type_into
 from browser_worker.pre_submit_checks import PreSubmitError, page_shows_company, page_shows_title, refuse_blocked_url
 from browser_worker.screenshots import capture
+from browser_worker.screening_questions import empty_required_fields
 from browser_worker.submit_journal import AFTER_CLICK_STATUSES
 from browser_worker.worker_types import AdapterContext, Outcome
 
@@ -41,6 +43,7 @@ NEXT_STEP = re.compile(r"^\s*(n[äa]chster\s+schritt|weiter|next(\s+step)?|conti
 MAX_STEPS = 3
 MAX_ERROR_NOTE_CHARS = 120
 NOTE_PREFIX = "validation errors: "
+EMPTY_PREFIX = "required fields empty: "
 StepHook = Optional[Callable[[], Optional[str]]]  # re-runs an adapter's per-page work after a step; returns a problem text
 _TEXT_FIELD = "input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea"
 # Why: visible validation errors = aria-invalid inputs, visible small elements whose class says error/invalid, or small
@@ -99,9 +102,10 @@ def retype_flagged_fields(page) -> None:
             type_into(field, value)
 
 
-def validation_note(errors: list[str]) -> str:
-    """Why: the owner-facing text for remaining validation errors, error text capped at MAX_ERROR_NOTE_CHARS."""
-    return (NOTE_PREFIX + "; ".join(errors))[: len(NOTE_PREFIX) + MAX_ERROR_NOTE_CHARS]
+def validation_note(errors: list[str], prefix: str = NOTE_PREFIX) -> str:
+    """Why: the owner-facing text for remaining validation errors (or, with EMPTY_PREFIX, empty required fields),
+    the listed text capped at MAX_ERROR_NOTE_CHARS."""
+    return (prefix + "; ".join(errors))[: len(prefix) + MAX_ERROR_NOTE_CHARS]
 
 
 def _step_button(page):
@@ -168,14 +172,19 @@ def finish_application(ctx: AdapterContext, submit_button, on_step: StepHook = N
     if errors:
         retype_flagged_fields(page)
         errors = scan_validation_errors(page)
+    # Why: validation errors only show after a submit click, so required fields left empty are found by looking at them.
+    empty = empty_required_fields(page)
     report = detect_captchas(page)
-    log.info("captcha: %s (dry_run=%s); validation errors: %s", report.describe(), ctx.dry_run, errors)
+    log.info("captcha: %s (dry_run=%s); validation errors: %s; empty required fields: %s", report.describe(), ctx.dry_run, errors, empty)
     pre = capture(page, ctx.screenshot_dir, job.id, "pre_submit")
     if ctx.dry_run:
-        extra = f"; {validation_note(errors)}" if errors else ""
+        notes = ([validation_note(errors)] if errors else []) + ([validation_note(empty, EMPTY_PREFIX)] if empty else [])
+        extra = "".join(f"; {n}" for n in notes)
         return Outcome("filled_dry_run", f"form filled, submit not clicked ({ctx.dry_run_reason}); captcha: {report.describe()}{extra}", pre)
     if errors:
         return Outcome("needs_human", validation_note(errors), pre)
+    if empty:
+        return Outcome("needs_human", validation_note(empty, EMPTY_PREFIX), pre)
     if report.blocking:
         return Outcome("needs_captcha", f"visible captcha not passed ({report.describe()}); not submitting", pre)
 

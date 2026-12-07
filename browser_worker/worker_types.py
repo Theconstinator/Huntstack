@@ -54,6 +54,9 @@ class Candidate:
     salary_expectation: str = ""
     notice_period: str = ""
     work_permit: str = ""
+    german_level: str = ""
+    citizenship: str = ""
+    available_from: str = ""
 
     @classmethod
     def from_gateway(cls, data: dict) -> "Candidate":

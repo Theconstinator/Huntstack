@@ -113,8 +113,8 @@ def test_llm_cap_gives_needs_human():
             raise GatewayError("llm: HTTP 429", 429)
 
     field = {"idx": "0", "kind": "text", "label": "Name", "placeholder": "", "name": "n", "required": True,
-             "options": [], "value": ""}
-    page = types.SimpleNamespace(evaluate=lambda js: [field])
+             "options": [], "empty": True, "visible": True}
+    page = types.SimpleNamespace(evaluate=lambda js, arg=None: [field])
     ctx = types.SimpleNamespace(page=page, gateway=CappedGateway(),
                                 candidate=types.SimpleNamespace(available_keys=lambda: ["email"], first_name=""),
                                 job=types.SimpleNamespace(cover_letter=""))

@@ -17,46 +17,13 @@ from typing import Optional
 
 from browser_worker.gateway_client import GatewayError
 from browser_worker.page_helpers import apply_checkbox_policy, open_page, settle, type_into
+from browser_worker.screening_questions import (answer_screening_questions, describe_field, locate_field,
+                                                 scan_fields)
 from browser_worker.submit_flow import NEXT_STEP, finish_application
 from browser_worker.worker_types import AdapterContext, Candidate, Outcome
 
 CANDIDATE_SOURCES = [f.name for f in dataclass_fields(Candidate)]
 SOURCES = CANDIDATE_SOURCES + ["full_name", "cover_letter", "unknown"]
-
-# Why: reads every visible control once and tags it with data-hs-idx so it can be found again.
-_COLLECT_JS = """() => {
-  const vis = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
-    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const skip = e => e.closest('[id*=onetrust],[id*=cookie],[class*=cookie],[class*=onetrust],[class*=g-recaptcha],[class*=cf-turnstile]');
-  const text = e => (e ? (e.innerText || e.textContent || '').trim().replace(/\\s+/g, ' ') : '');
-  const labelOf = e => { let l = (e.labels && e.labels[0]) ? text(e.labels[0]) : '';
-    if (!l && e.getAttribute('aria-labelledby')) l = text(document.getElementById(e.getAttribute('aria-labelledby')));
-    if (!l) l = e.getAttribute('aria-label') || (e.closest('label') ? text(e.closest('label')) : '');
-    return l; };
-  const out = []; const groups = {}; let n = 0;
-  for (const e of document.querySelectorAll('input,select,textarea')) {
-    const type = (e.type || e.tagName).toLowerCase();
-    if (['hidden','submit','button','image','reset'].includes(type) || skip(e)) continue;
-    if (type !== 'file' && !vis(e)) continue;
-    if (e.name && /recaptcha|captcha|turnstile/i.test(e.name)) continue;
-    const required = e.required || e.getAttribute('aria-required') === 'true' || /\\*|\\((erforderlich|required)\\)/i.test(labelOf(e));
-    if (type === 'radio') {
-      const key = e.name || ('r' + n);
-      if (!groups[key]) { const fs = e.closest('fieldset'); groups[key] = {idx: String(n++), kind: 'radio', required,
-        label: fs && fs.querySelector('legend') ? text(fs.querySelector('legend')) : (e.closest('[role=radiogroup]') ? (e.closest('[role=radiogroup]').getAttribute('aria-label') || '') : ''),
-        options: [], value: ''}; out.push(groups[key]); }
-      const g = groups[key]; e.setAttribute('data-hs-idx', g.idx); e.setAttribute('data-hs-opt', String(g.options.length));
-      g.options.push(labelOf(e) || e.value); if (e.checked) g.value = e.value;
-      continue;
-    }
-    const idx = String(n++); e.setAttribute('data-hs-idx', idx);
-    let options = [];
-    if (e.tagName === 'SELECT') options = [...e.options].filter(o => o.value).map(o => o.text.trim());
-    out.push({idx, kind: type, label: labelOf(e), placeholder: e.getAttribute('placeholder') || '', name: e.name || '',
-      required, options, value: type === 'file' ? String(e.files ? e.files.length : 0) : (type === 'checkbox' ? (e.checked ? 'on' : '') : (e.value || ''))});
-  }
-  return out;
-}"""
 
 _CV_LABEL = re.compile(r"lebenslauf|\bcv\b|resume|curriculum", re.I)
 _LETTER_LABEL = re.compile(r"anschreiben|cover\s*letter|motivation", re.I)
@@ -88,19 +55,6 @@ _SYSTEM = (
 )
 
 
-def collect_fields(page) -> list[dict]:
-    """Why: returns the form's visible fields (label, kind, required, options, current value) for mapping and checks."""
-    return page.evaluate(_COLLECT_JS)
-
-
-def _locator(page, field: dict, option_index: Optional[int] = None):
-    """Why: finds a collected field again by the data-hs-idx tag (and radio option) that _COLLECT_JS set on it."""
-    sel = f"[data-hs-idx='{field['idx']}']"
-    if option_index is not None:
-        sel += f"[data-hs-opt='{option_index}']"
-    return page.locator(sel).first
-
-
 def _value_for(source: str, ctx: AdapterContext) -> str:
     """Why: turns a source key from the model into the real value; the model never outputs personal data."""
     c = ctx.candidate
@@ -109,11 +63,6 @@ def _value_for(source: str, ctx: AdapterContext) -> str:
     if source == "cover_letter":
         return ctx.job.cover_letter
     return getattr(c, source, "") if source in CANDIDATE_SOURCES else ""
-
-
-def _describe(field: dict) -> str:
-    """Why: a short human-readable name for a field, used in needs_human notes."""
-    return (field["label"] or field["placeholder"] or field["name"] or field["kind"])[:60]
 
 
 def _handle_file(ctx: AdapterContext, field: dict, missing: list) -> None:
@@ -125,15 +74,15 @@ def _handle_file(ctx: AdapterContext, field: dict, missing: list) -> None:
         path = ctx.files.letter_path
     else:
         path = None
-    if path is not None and field["value"] == "0":
-        _locator(ctx.page, field).set_input_files(str(path))
-    elif field["value"] == "0" and field["required"]:
-        missing.append(_describe(field))
+    if path is not None and field["empty"]:
+        locate_field(ctx.page, field).set_input_files(str(path))
+    elif field["empty"] and field["required"]:
+        missing.append(describe_field(field))
 
 
 def _handle_checkbox(ctx: AdapterContext, field: dict, missing: list) -> None:
     """Why: applies the shared checkbox rule; a box a human must decide is added to `missing`."""
-    problem = apply_checkbox_policy(_locator(ctx.page, field))
+    problem = apply_checkbox_policy(locate_field(ctx.page, field))
     if problem:
         missing.append(problem)
 
@@ -142,7 +91,8 @@ def complete_remaining_fields(ctx: AdapterContext) -> Optional[Outcome]:
     """Why: fills every still-empty field it can answer, and returns a needs_human Outcome naming the required
     fields it cannot answer (None means the form is complete)."""
     page = ctx.page
-    fields = collect_fields(page)
+    answer_screening_questions(ctx)  # known questions come from the Profile, so the model never maps them
+    fields = scan_fields(page)
     missing: list = []
     to_map = []
     for f in fields:
@@ -150,7 +100,7 @@ def complete_remaining_fields(ctx: AdapterContext) -> Optional[Outcome]:
             _handle_file(ctx, f, missing)
         elif f["kind"] == "checkbox":
             _handle_checkbox(ctx, f, missing)
-        elif not f["value"].strip():
+        elif f["empty"]:
             to_map.append(f)
     if to_map:
         keys = ctx.candidate.available_keys() + (["full_name"] if ctx.candidate.first_name else [])
@@ -170,12 +120,12 @@ def complete_remaining_fields(ctx: AdapterContext) -> Optional[Outcome]:
             a = answers.get(f["idx"], {"source": "unknown", "option": ""})
             if not _fill_one(ctx, f, a):
                 if f["required"]:
-                    missing.append(_describe(f))
+                    missing.append(describe_field(f))
     # Why: read back, so a field the page silently reset is caught before submit.
-    for f in collect_fields(page):
-        if f["required"] and f["kind"] not in ("checkbox", "file") and not f["value"].strip():
-            if _describe(f) not in missing:
-                missing.append(_describe(f))
+    for f in scan_fields(page):
+        if f["required"] and f["kind"] not in ("checkbox", "file") and f["empty"]:
+            if describe_field(f) not in missing:
+                missing.append(describe_field(f))
     if missing:
         return Outcome("needs_human", "required fields not filled automatically: " + "; ".join(missing)[:400])
     return None
@@ -193,18 +143,18 @@ def _fill_one(ctx: AdapterContext, field: dict, answer: dict) -> bool:
         option = answer.get("option", "")
         if option not in field["options"]:
             return False
-        _locator(ctx.page, field).select_option(label=option)
+        locate_field(ctx.page, field).select_option(label=option)
         return True
     if kind == "radio":
         option = answer.get("option", "")
         if option not in field["options"]:
             return False
-        _locator(ctx.page, field, field["options"].index(option)).check(force=True)
+        locate_field(ctx.page, field, field["options"].index(option)).check(force=True)
         return True
     value = _value_for(source, ctx)
     if not value.strip():
         return False
-    target = _locator(ctx.page, field)
+    target = locate_field(ctx.page, field)
     if kind in _TYPED_KINDS:
         type_into(target, value)
     else:
@@ -240,12 +190,12 @@ def run(ctx: AdapterContext) -> Outcome:
     """Why: the whole generic flow: open the page, fill what the model can map, then hand over to finish_application."""
     page = ctx.page
     open_page(ctx, ctx.job.apply_url or ctx.job.url)
-    if not collect_fields(page):  # a posting page: click the apply entry once
+    if not scan_fields(page):  # a posting page: click the apply entry once
         entry = _apply_entry(page)
         if entry is not None:
             entry.click()
             settle(page)
-    if not collect_fields(page):
+    if not scan_fields(page):
         return Outcome("needs_human", "no application form found on the page")
     problem = complete_remaining_fields(ctx)
     if problem:

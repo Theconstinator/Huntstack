@@ -3,7 +3,7 @@
 UPSTREAM: AdapterContext; inspected on a live Personio form read-only (fields first_name, last_name, email, phone,
           available_from, salary_expectations, documents.cv, documents.cover-letter, Cloudflare Turnstile).
 DOWNSTREAM: adapters/__init__.py. Employer-specific extra questions are handled by generic_form_filler.
-available_from is left to generic_form_filler, which never types the notice period into it (no start date is known).
+available_from is left to generic_form_filler, which never types the notice period into it (a required start date is answered from the Profile, default today).
 """
 from __future__ import annotations
 

@@ -14,6 +14,7 @@ const CONTACT_KEYS = {
   contact_first_name: 'first_name', contact_last_name: 'last_name', contact_email: 'email', contact_phone: 'phone',
   contact_city: 'city', contact_postcode: 'postcode', contact_country: 'country', contact_linkedin: 'linkedin',
   contact_salary_expectation: 'salary_expectation', contact_notice_period: 'notice_period', contact_work_permit: 'work_permit',
+  contact_german_level: 'german_level', contact_citizenship: 'citizenship', contact_available_from: 'available_from',
 };
 const REQUIRED_PROFILE = ['contact_first_name', 'contact_last_name', 'contact_email'];
 const REQUIRED_COLUMNS = ['worker_lock', 'worker_note', 'apply_url', 'cv_doc_id'];

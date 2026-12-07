@@ -30,7 +30,8 @@ FIXTURE_URLS = {"karriere": "https://bewerben.karriere.at/job/1", "personio": "h
 # Why: obviously fake data, safe to keep in a public repo.
 FAKE_CANDIDATE = Candidate(first_name="Max", last_name="Mustermann", email="max.mustermann@example.com",
                            phone="+43 660 1234567", country="Austria", salary_expectation="55000",
-                           notice_period="1 Monat", city="Wien", postcode="1010")
+                           notice_period="1 Monat", city="Wien", postcode="1010",
+                           german_level="C2", citizenship="Österreich")
 MINIMAL_PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF"
 
 
@@ -69,7 +70,7 @@ class FixtureRun(NamedTuple):
 
 
 def run_fixture(channel: str, dry_run: bool, query: str = "", company: str = "Beispiel Firma GmbH",
-                probe: str = "") -> FixtureRun:
+                probe: str = "", candidate: Candidate = FAKE_CANDIDATE) -> FixtureRun:
     """Why: runs the adapter for `channel` on its local fixture with a fresh temp submit journal."""
     url = FIXTURE_URLS[channel] + query
     fixture_html = (FIXTURES / FIXTURE_FILES[channel]).read_text(encoding="utf-8")
@@ -83,7 +84,7 @@ def run_fixture(channel: str, dry_run: bool, query: str = "", company: str = "Be
         page.route(lambda u: u.startswith("http"), lambda route: route.fulfill(status=200, body="", content_type="text/html"))
         page.route(lambda u: u.split("?")[0] == FIXTURE_URLS[channel],
                    lambda route: route.fulfill(status=200, body=fixture_html, content_type="text/html; charset=utf-8"))
-        ctx = AdapterContext(page=page, job=job, candidate=FAKE_CANDIDATE, dry_run=dry_run, files=files,
+        ctx = AdapterContext(page=page, job=job, candidate=candidate, dry_run=dry_run, files=files,
                              gateway=FakeGateway(), screenshot_dir=state / "shots", journal=journal,
                              deadline=Deadline(300))
         outcome = adapter_for_job(job).run(ctx)

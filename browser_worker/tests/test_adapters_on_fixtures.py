@@ -4,10 +4,13 @@ unclear checkboxes stop the job.
 
 UPSTREAM: browser_worker.smoke_test_dry_run (fixture runner), tests/fixtures/*.html. DOWNSTREAM: pytest.
 """
+from dataclasses import replace
+from datetime import date
+
 import pytest
 
 from browser_worker import submit_flow
-from browser_worker.smoke_test_dry_run import run_fixture
+from browser_worker.smoke_test_dry_run import FAKE_CANDIDATE, run_fixture
 
 CLICKED = [("smoke-1", "clicking")]
 
@@ -75,10 +78,11 @@ def test_personio_never_types_notice_period_into_available_from():
     assert r.outcome.status == "filled_dry_run" and r.probe == ""
 
 
-def test_personio_required_available_from_needs_human():
-    """Why: a required start date the worker cannot know goes to a human."""
-    r = run_fixture("personio", dry_run=False, query="?turnstile=passed&avail_required=1")
-    assert r.outcome.status == "needs_human" and "Verfügbar" in r.outcome.note and not r.submitted
+def test_personio_required_available_from_is_answered_with_today_without_a_profile_date():
+    """Why: the owner is available from today, so a required start date gets today's date, never the notice period."""
+    r = run_fixture("personio", dry_run=True, query="?turnstile=passed&avail_required=1",
+                    probe="document.getElementById('field-available_from').value")
+    assert r.outcome.status == "filled_dry_run" and r.probe == date.today().strftime("%d.%m.%Y")
 
 
 def test_personio_submit_is_scoped_to_the_application_form():
@@ -175,3 +179,70 @@ def test_karriere_steps_that_never_reach_the_final_button_need_human():
     r = run_fixture("karriere", dry_run=False, query="?steps=loop")
     assert r.outcome.status == "needs_human" and "multi-step form not completed" in r.outcome.note
     assert not r.submitted and r.journal == []
+
+
+STEP2_PROBE = "[startdate.value, salary.value, german.options[german.selectedIndex].text, citizen.value, referral.value]"
+
+
+def test_karriere_step2_screening_questions_are_answered_from_the_profile():
+    """Why: the employer's required questions on step 2 come from the Profile (start date today, optional referral left
+    empty), so the dry run ends filled_dry_run with no empty-field note."""
+    r = run_fixture("karriere", dry_run=True, query="?steps=2", probe=STEP2_PROBE)
+    assert r.outcome.status == "filled_dry_run" and "required fields empty" not in r.outcome.note and not r.submitted
+    assert r.probe == [date.today().strftime("%d.%m.%Y"), "55000", "C2 - Muttersprache oder verhandlungssicher", "Österreich", ""]
+
+
+def test_karriere_step2_real_run_with_answered_questions_applies():
+    """Why: with every required question answered, the real run goes through and journals only the final click."""
+    r = run_fixture("karriere", dry_run=False, query="?steps=2")
+    assert r.outcome.status == "applied" and r.journal == CLICKED
+
+
+def test_karriere_start_date_uses_available_from_and_the_date_input_format():
+    """Why: contact_available_from wins over today, and a type=date input gets yyyy-mm-dd while a text input gets dd.mm.yyyy."""
+    text = run_fixture("karriere", dry_run=True, query="?steps=2", probe="startdate.value",
+                       candidate=replace(FAKE_CANDIDATE, available_from="2027-03-01"))
+    dated = run_fixture("karriere", dry_run=True, query="?steps=2&datetype=1", probe="startdate.value")
+    assert text.probe == "01.03.2027"
+    assert dated.probe == date.today().isoformat()
+
+
+def test_karriere_german_level_matches_the_option_text_case_insensitively():
+    """Why: "muttersprache" from the Profile selects the option containing it, whatever the case."""
+    r = run_fixture("karriere", dry_run=True, query="?steps=2", probe="german.options[german.selectedIndex].text",
+                    candidate=replace(FAKE_CANDIDATE, german_level="muttersprache"))
+    assert r.probe == "C2 - Muttersprache oder verhandlungssicher"
+
+
+def test_karriere_missing_citizenship_is_listed_in_the_dry_run_note():
+    """Why: no contact_citizenship means the question stays empty, and the dry run says which field is missing."""
+    r = run_fixture("karriere", dry_run=True, query="?steps=2", candidate=replace(FAKE_CANDIDATE, citizenship=""))
+    assert r.outcome.status == "filled_dry_run" and "required fields empty: Bitte gib hier deine Staatsbürgerschaft an." in r.outcome.note
+
+
+def test_karriere_missing_citizenship_stops_a_real_run_before_the_journal():
+    """Why: a real run never clicks submit over an empty required field, and writes no journal entry."""
+    r = run_fixture("karriere", dry_run=False, query="?steps=2", candidate=replace(FAKE_CANDIDATE, citizenship=""))
+    assert r.outcome.status == "needs_human" and r.outcome.note.startswith("required fields empty: ")
+    assert len(r.outcome.note) <= len("required fields empty: ") + 120 and not r.submitted and r.journal == []
+
+
+def test_karriere_unknown_required_question_needs_a_human_and_is_never_guessed():
+    """Why: a required question no Profile key answers stays empty and blocks the real run."""
+    r = run_fixture("karriere", dry_run=False, query="?steps=2&extraq=1", probe="extra.value")
+    assert r.outcome.status == "needs_human" and "Welche Programmiersprache bevorzugst du?" in r.outcome.note
+    assert r.probe == "" and not r.submitted and r.journal == []
+
+
+def test_karriere_german_level_preference_list_tries_entries_in_order():
+    """Why: "fließend, B2, C2" tries fließend first (no such option here), then B2, which exists, so B2 is chosen over C2."""
+    r = run_fixture("karriere", dry_run=True, query="?steps=2", probe="german.options[german.selectedIndex].text",
+                    candidate=replace(FAKE_CANDIDATE, german_level="fließend, B2, C2"))
+    assert r.probe == "B2 - Gute Kenntnisse"
+
+
+def test_generic_unlabeled_radio_group_ticks_the_option_the_model_chose():
+    """Why: radios without their own label are named by their value, so the model's "Austria" ticks the second radio,
+    not the first one a group-name fallback would give."""
+    r = run_fixture("other", dry_run=True, query="?radio=1", probe="[r_de.checked, r_at.checked]")
+    assert r.outcome.status == "filled_dry_run" and r.probe == [False, True]
