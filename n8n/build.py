@@ -273,7 +273,7 @@ def evening_summary():
 
 
 def worker_gateway():
-    """Phase 3a: authenticated webhooks the local browser worker calls (claim a queued job, report a result,
+    """Authenticated webhooks the local browser worker calls (claim a queued job, report a result,
     ask the LLM Router). Every path ends in exactly one Respond to Webhook node. Each endpoint has its
     own error and rejection responders, so no branch has to rejoin; a failing Sheet, Drive, Gmail or router call answers 500."""
     w = Workflow("Worker gateway", on_error_alert())

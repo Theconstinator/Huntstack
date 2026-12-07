@@ -1,7 +1,7 @@
 // WHY: The one place that decides HOW a posting is applied for (karriere.at form, Personio, rexx, ... or email/LinkedIn/unknown) and
 //      which channels the local browser worker may automate. Change a host pattern or the automatable list here only.
 // UPSTREAM: shared/url_parts.js (urlHost); input is the raw posting HTML and the posting URL.
-// DOWNSTREAM: job_agent/extract_job_descriptions.js (sets job.channel, job.apply_url, job.automatable); the Phase 3 worker gateway
+// DOWNSTREAM: job_agent/extract_job_descriptions.js (sets job.channel, job.apply_url, job.automatable); the browser worker gateway
 //             reads the resulting `platform` column, not this file.
 // @include shared/url_parts.js
 

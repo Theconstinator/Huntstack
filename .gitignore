@@ -33,3 +33,6 @@ __pycache__/
 *.jpg
 *.jpeg
 n8n/config.local.json
+
+# Local-only private notes (never public)
+private/
