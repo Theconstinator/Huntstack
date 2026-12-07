@@ -1,20 +1,32 @@
 // WHY: Gets the full posting text (karriere.at embeds it as a JobPosting JSON block) and turns each job into
 //      a scoring request for the `fast` model. Emails found in the text are kept so the score step cannot
 //      invent an application address. Also keeps variants rejected at this company out of the best_cv choices.
+//      An expired posting is flagged `expired` and sent on as a noop item, so no scoring call is spent on it.
 // UPSTREAM: "Fetch job pages" HTTP node (one item per job, paired with normalize_and_filter_jobs.js).
-// DOWNSTREAM: "LLM Router (score)".
+// DOWNSTREAM: "LLM Router (score)" (noop items pass through without a call), then select_jobs_to_apply.js.
 // @include shared/html_to_text.js
 // @include shared/job_identity.js
 
-// Why: the JobPosting description is cleaner than the whole page; fall back to page text.
+// Why: the JobPosting description is cleaner than the whole page; fall back to page text. validThrough
+//      (expiry date) is returned with it so expired postings can be dropped.
 function postingText(html) {
   for (const m of String(html || '').matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
     try {
       const d = JSON.parse(m[1]);
-      for (const x of [].concat(d['@graph'] || d)) if (x['@type'] === 'JobPosting' && x.description) return htmlToText(x.description);
+      for (const x of [].concat(d['@graph'] || d)) if (x['@type'] === 'JobPosting' && x.description) return { text: htmlToText(x.description), validThrough: String(x.validThrough || '') };
     } catch (e) { /* not JSON, try next block */ }
   }
-  return htmlToText(html);
+  return { text: htmlToText(html), validThrough: '' };
+}
+
+// Why: a posting is expired when its JobPosting validThrough or a stated application deadline (DD.MM.YYYY after
+//      "Bewerbungsfrist", "deadline" ...) is before today. Other date formats in the text are not parsed.
+const DEADLINE = /(?:bewerbungsfrist|bewerbungsschluss|bewerbung(?:en)? bis|bewerben sie sich bis|application deadline|deadline|apply by)\D{0,30}?(\d{1,2})\.(\d{1,2})\.(\d{4})/i;
+function isExpired(job, today) {
+  const vt = String(job.valid_through || '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(vt) && vt < today) return true;
+  const m = String(job.description || '').match(DEADLINE);
+  return !!m && `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` < today;
 }
 
 const ctx = $('Load run context').first().json.ctx;
@@ -27,9 +39,12 @@ const rejectedCvs = ctx.rejected_cvs[normCompany(job.company)] || [];
 const offeredCvs = cvVariants.filter(v => !rejectedCvs.includes(v));
 if (!offeredCvs.length) offeredCvs.push(...cvVariants);
 const failed = $json.error || !$json.data;
-job.description = failed ? (job.snippet || '') : postingText($json.data).slice(0, 8000);
+const posting = failed ? { text: job.snippet || '', validThrough: '' } : postingText($json.data);
+job.description = posting.text.slice(0, 8000);
+job.valid_through = posting.validThrough;
 job.page_fetch_failed = !!failed;
 job.emails_in_posting = [...new Set((job.description.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map(e => e.toLowerCase()))];
+if (isExpired(job, ctx.today)) { job.expired = true; return { json: { job, noop: true } }; }
 return {
   json: {
     job,

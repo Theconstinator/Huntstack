@@ -1,9 +1,12 @@
 // WHY: The tailor, critic, revision and final-decision steps must share one definition of the request,
 //      the output schemas and the format checks. Included at build time by `// @include shared/tailoring_rules.js`.
 // UPSTREAM: prompts/tailor_cv_and_letter_system.md and prompts/critic_check_application_system.md (inlined by
-//           workflow_building_blocks.py as __PROMPT_TAILOR__ / __PROMPT_CRITIC__); the Profile tab row `cv_placeholders`.
+//           workflow_building_blocks.py as __PROMPT_TAILOR__ / __PROMPT_CRITIC__); the Profile tab rows `cv_placeholders`, `allowed_titles`, `banned_phrases`;
+//           TECH_TERMS and mentionsTech from shared/tech_terms.js.
 // DOWNSTREAM: process_job/build_tailor_call.js, build_critic_call.js, build_revision_call.js,
 //             build_recheck_call.js, decide_final_version.js.
+
+// @include shared/tech_terms.js
 
 const LETTER_LIMIT = 1800;
 
@@ -12,10 +15,18 @@ const SELF_UNDERMINING = ['ehrlich gesagt', 'to be honest', 'keine erfahrung', '
   'not my focus', 'nicht mein schwerpunkt', 'neues terrain'];
 // Why: ASCII transliterations of umlauts that a German letter must not contain.
 const ASCII_UMLAUTS = /\b(fuer|ueber|Gruess\w*|Gespraech\w*|grosse[mn]?|moechte\w*|koennen|waere\w*)\b/i;
+// Why: a native-level language claim is flagged unless the fact bank itself states it.
+const NATIVE_CLAIM = /muttersprach|native (?:speaker|level|proficiency)/i;
 
 // Why: the letter language name given to the model, from the job's detected language code.
 function letterLanguage(job) {
   return job.language === 'de' ? 'German' : 'English';
+}
+
+// Why: stock closing formulas recur across letters and read as templated; the phrases are private, so they live in the
+//      Profile row banned_phrases (one per line, case-insensitive substrings; an empty row means no check).
+function bannedPhrases(ctx) {
+  return String(ctx.profile.banned_phrases || '').split('\n').map(s => s.trim().toLowerCase()).filter(Boolean);
 }
 
 // Why: the CV placeholder list (names, limits, bullet counts) lives in the private Sheet, not in code.
@@ -136,7 +147,8 @@ function localIssues(ctx, t, job) {
   const letter = String(t.cover_letter || '');
   if (!letter.trim()) issues.push('cover_letter is empty');
   if (letter.length > LETTER_LIMIT) issues.push(`cover_letter is ${letter.length} chars, limit ${LETTER_LIMIT}`);
-  if (/[—·]/.test(JSON.stringify(t))) issues.push('contains an em dash or middle dot');
+  const written = JSON.stringify(t);
+  if (/[—·]/.test(written)) issues.push('contains an em dash or middle dot');
   const lowerLetter = letter.toLowerCase();
   const undermining = SELF_UNDERMINING.filter(p => lowerLetter.includes(p));
   if (undermining.length) issues.push(`cover_letter points out a gap or hedges: ${undermining.join(', ')}`);
@@ -145,6 +157,10 @@ function localIssues(ctx, t, job) {
     const ascii = letter.match(ASCII_UMLAUTS);
     if (ascii) issues.push(`German cover_letter uses ASCII transliteration "${ascii[0]}"; write real umlauts and ß`);
   }
+  if (NATIVE_CLAIM.test(written) && !NATIVE_CLAIM.test(ctx.fact_bank)) issues.push('claims native-level language skill not in the fact bank; keep the language level exactly as stated there');
+  if (bannedPhrases(ctx).some(p => lowerLetter.includes(p))) issues.push('cover_letter uses a banned stock phrase; write a sentence specific to this job');
+  const unknownTech = TECH_TERMS.filter(x => mentionsTech(written, x) && !mentionsTech(ctx.fact_bank, x));
+  if (unknownTech.length) issues.push(`mentions technologies not in the fact bank: ${unknownTech.join(', ')}`);
   const claims = Array.isArray(t.claims) ? t.claims : [];
   if (!claims.length) issues.push('claims list is empty');
   const badIds = claims.map(c => c.fact_id).filter(id => !factIds.has(String(id).trim()));
