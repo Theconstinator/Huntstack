@@ -42,10 +42,11 @@ return {
       properties: {
         fit: { type: 'integer' }, best_cv: { type: 'string', enum: offeredCvs },
         language: { type: 'string', enum: ['de', 'en'] }, apply_email: { type: 'string' }, reason: { type: 'string' },
+        must_haves_missing: { type: 'array', items: { type: 'string' } },
       },
-      required: ['fit', 'best_cv', 'language', 'apply_email', 'reason'], additionalProperties: false,
+      required: ['fit', 'best_cv', 'language', 'apply_email', 'reason', 'must_haves_missing'], additionalProperties: false,
     },
-    max_tokens: 400,
+    max_tokens: 500,
     workflow: 'Job Agent v0', job_id: job.id, step: 'score',
     cost_so_far: 0, cost_cap: ctx.settings.cost_cap_per_app,
   },

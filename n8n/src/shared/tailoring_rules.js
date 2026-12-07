@@ -7,6 +7,12 @@
 
 const LETTER_LIMIT = 1800;
 
+// Why: phrases that point out a missing requirement or apologise for it make a recruiter stop reading, so a letter containing one is revised.
+const SELF_UNDERMINING = ['ehrlich gesagt', 'to be honest', 'keine erfahrung', 'no experience',
+  'not my focus', 'nicht mein schwerpunkt', 'neues terrain'];
+// Why: ASCII transliterations of umlauts that a German letter must not contain.
+const ASCII_UMLAUTS = /\b(fuer|ueber|Gruess\w*|Gespraech\w*|grosse[mn]?|moechte\w*|koennen|waere\w*)\b/i;
+
 // Why: the letter language name given to the model, from the job's detected language code.
 function letterLanguage(job) {
   return job.language === 'de' ? 'German' : 'English';
@@ -76,8 +82,9 @@ const CRITIC_SCHEMA = {
     },
     wrong_company_mentions: { type: 'array', items: { type: 'string' } },
     language_ok: { type: 'boolean' },
+    self_undermining: { type: 'array', items: { type: 'string' } },
   },
-  required: ['keyword_coverage', 'missing_supported_keywords', 'doubtful_claims', 'wrong_company_mentions', 'language_ok'],
+  required: ['keyword_coverage', 'missing_supported_keywords', 'doubtful_claims', 'wrong_company_mentions', 'language_ok', 'self_undermining'],
   additionalProperties: false,
 };
 
@@ -89,7 +96,7 @@ function criticCall(ctx, job, tailored, costSoFar) {
     user: [`Target company: ${job.company}`, `letter_language: ${letterLanguage(job)}`,
       '', 'POSTING:', job.description || '', '', 'APPLICATION JSON:', JSON.stringify(tailored)].join('\n'),
     schema: CRITIC_SCHEMA,
-    max_tokens: 700,
+    max_tokens: 800,
     workflow: 'Process one job', job_id: job.id, step: 'critic',
     cost_so_far: costSoFar, cost_cap: ctx.settings.cost_cap_per_app,
   };
@@ -115,8 +122,8 @@ function bulletLines(value) {
 }
 
 // Why: deterministic checks the model cannot talk its way around (lengths, bullet counts, banned
-//      characters, fact ids that exist). Returns a list of human-readable problems; empty means pass.
-function localIssues(ctx, t) {
+//      characters, fact ids that exist, German letter spelling, no pointing out gaps). Returns a list of human-readable problems; empty means pass.
+function localIssues(ctx, t, job) {
   const issues = [];
   if (!t) return ['no tailored output'];
   const factIds = new Set((ctx.fact_bank.match(/\bF\d{2}\b/g) || []));
@@ -130,6 +137,14 @@ function localIssues(ctx, t) {
   if (!letter.trim()) issues.push('cover_letter is empty');
   if (letter.length > LETTER_LIMIT) issues.push(`cover_letter is ${letter.length} chars, limit ${LETTER_LIMIT}`);
   if (/[—·]/.test(JSON.stringify(t))) issues.push('contains an em dash or middle dot');
+  const lowerLetter = letter.toLowerCase();
+  const undermining = SELF_UNDERMINING.filter(p => lowerLetter.includes(p));
+  if (undermining.length) issues.push(`cover_letter points out a gap or hedges: ${undermining.join(', ')}`);
+  if (letterLanguage(job) === 'German') {
+    if (!/[äöüß]/i.test(letter)) issues.push('German cover_letter has no umlauts or ß; write ä, ö, ü, ß instead of ae, oe, ue, ss');
+    const ascii = letter.match(ASCII_UMLAUTS);
+    if (ascii) issues.push(`German cover_letter uses ASCII transliteration "${ascii[0]}"; write real umlauts and ß`);
+  }
   const claims = Array.isArray(t.claims) ? t.claims : [];
   if (!claims.length) issues.push('claims list is empty');
   const badIds = claims.map(c => c.fact_id).filter(id => !factIds.has(String(id).trim()));
@@ -137,7 +152,7 @@ function localIssues(ctx, t) {
   return issues;
 }
 
-// Why: a version passes only if the critic found no invented claims, no wrong company and the right language.
+// Why: a version passes only if the critic found no invented claims, no wrong company, the right language and no pointing out of gaps.
 function criticBlocks(c) {
   if (!c) return ['quality check did not run'];
   const out = [];
@@ -145,5 +160,6 @@ function criticBlocks(c) {
   if (invented.length) out.push('unsupported claims: ' + invented.map(x => `"${x.quote}" (invents: ${x.invented_element})`).join('; '));
   if ((c.wrong_company_mentions || []).length) out.push('wrong company: ' + c.wrong_company_mentions.join('; '));
   if (c.language_ok === false) out.push('cover letter in wrong language');
+  if ((c.self_undermining || []).length) out.push('points out a missing requirement or hedges: ' + c.self_undermining.map(q => `"${q}"`).join('; '));
   return out;
 }

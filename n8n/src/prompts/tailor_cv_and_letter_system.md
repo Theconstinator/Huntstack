@@ -12,6 +12,13 @@ OUTPUT FIELDS
 - cover_letter: at most {{LETTER_LIMIT}} characters, written in the language given as "letter_language", addressed to the target company's hiring team by company name, signed with the candidate's name from the fact bank. Name only the target company as the employer you are applying to; earlier employers may appear only as past experience.
 - claims: one entry per factual statement you made anywhere above, {"text": short quote, "fact_id": "Fxx"}.
 
+COVER LETTER QUALITY
+- German letters use real umlauts and ß (ä, ö, ü, ß), never the transliterations ae, oe, ue or ss for them.
+- Never mention a requirement the candidate lacks, and never apologise or hedge about gaps ("honestly", "to be honest", "no experience in", "not my focus", "new territory"). Write only about what the fact bank supports and the posting asks for.
+- Open with something specific to the company or the role, not a generic formula.
+- Do not reuse the same stock sentence across letters; reword it or leave it out when it does not fit the role.
+- Translate facts precisely; keep the meaning of the fact bank wording.
+
 STYLE
 - CV fields are in English (the template is English). The cover letter follows letter_language.
 - No em dashes and no middle dots anywhere. Use commas, colons or full stops.

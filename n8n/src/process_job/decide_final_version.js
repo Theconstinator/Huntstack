@@ -7,13 +7,13 @@ const { job, ctx, llm, cost_so_far } = $json;
 const state = { ...$json.state };
 let final = null, reason = '';
 // Why: the recheck passes only if the critic ran and both the critic and the format checks are clean.
-const recheckPasses = () => llm.ok && !criticBlocks(llm.data).length && !localIssues(ctx, state.revised).length;
+const recheckPasses = () => llm.ok && !criticBlocks(llm.data).length && !localIssues(ctx, state.revised, job).length;
 if (state.stop) reason = state.stop;
 else if (state.mode === 'none') final = state.draft;
 else if (state.mode === 'fix') {
   if (state.revision_error) reason = `revision failed: ${state.revision_error}`;
   else if (recheckPasses()) final = state.revised;
-  else reason = 'failed quality check: ' + [...(llm.ok ? criticBlocks(llm.data) : ['recheck did not run']), ...localIssues(ctx, state.revised)].join('; ').slice(0, 300);
+  else reason = 'failed quality check: ' + [...(llm.ok ? criticBlocks(llm.data) : ['recheck did not run']), ...localIssues(ctx, state.revised, job)].join('; ').slice(0, 300);
 } else if (state.mode === 'keywords') {
   final = (!state.revision_error && recheckPasses()) ? state.revised : state.draft;
 }

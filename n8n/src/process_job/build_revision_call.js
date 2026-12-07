@@ -9,7 +9,7 @@ const skip = () => ({ json: { noop: true, job, ctx, state, cost_so_far } });
 if (state.duplicate || state.stop) return skip();
 if (!llm.ok) { state.stop = `quality check failed to run: ${llm.error}`; return skip(); }
 state.critic = llm.data;
-const blocks = [...criticBlocks(state.critic), ...localIssues(ctx, state.draft)];
+const blocks = [...criticBlocks(state.critic), ...localIssues(ctx, state.draft, job)];
 const previous = 'PREVIOUS VERSION:\n' + JSON.stringify(state.draft);
 if (blocks.length) {
   state.mode = 'fix';
