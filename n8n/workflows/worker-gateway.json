@@ -16,6 +16,12 @@
         "authentication": "headerAuth",
         "responseMode": "responseNode",
         "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tw6CUzrk94B9fPpU",
+          "name": "Huntstack worker gateway"
+        }
       }
     },
     {
@@ -675,6 +681,12 @@
         "authentication": "headerAuth",
         "responseMode": "responseNode",
         "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tw6CUzrk94B9fPpU",
+          "name": "Huntstack worker gateway"
+        }
       }
     },
     {
@@ -1156,6 +1168,12 @@
         "authentication": "headerAuth",
         "responseMode": "responseNode",
         "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "tw6CUzrk94B9fPpU",
+          "name": "Huntstack worker gateway"
+        }
       }
     },
     {

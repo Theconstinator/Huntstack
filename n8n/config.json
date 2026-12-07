@@ -36,8 +36,8 @@
       "name": "Google Gemini account"
     },
     "workerGatewayHeaderAuth": {
-      "id": "",
-      "name": "Worker gateway header auth"
+      "id": "tw6CUzrk94B9fPpU",
+      "name": "Huntstack worker gateway"
     }
   },
   "workflows": {
@@ -48,6 +48,6 @@
     "smoke_test": "",
     "inbox_triage": "OtnQ8nTktiJIxO6V",
     "evening_summary": "mjyYSF5RsCwkhOXT",
-    "worker_gateway": ""
+    "worker_gateway": "1KbXENSkHa6TW7LD"
   }
 }
