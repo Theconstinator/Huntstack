@@ -3,8 +3,6 @@
 // UPSTREAM: "Read Settings" Google Sheets node. DOWNSTREAM: the rest of the workflow (reads `settings`).
 // @include shared/settings_rows.js
 const s = settingsFromRows($input.all());
-// Why: Sheet cells hold booleans as the text TRUE/FALSE.
-const truthy = v => String(v).trim().toUpperCase() === 'TRUE';
 s.paused = truthy(s.paused);
 s.dry_run = truthy(s.dry_run);
 s.triage_preview = truthy(s.triage_preview);

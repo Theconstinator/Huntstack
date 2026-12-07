@@ -7,37 +7,9 @@
 //           "Plan Gmail search" (after_ms), "Build message fetch list" (limits), "Settings object" (optional
 //           triage_keywords, triage_ignore_senders).
 // DOWNSTREAM: build_classification_calls.js; plan_triage_actions.js reads `meta` from item 0.
-// @include shared/html_to_text.js
 // @include shared/triage_terms.js
+// @include shared/gmail_message.js
 const MAX_BODY_CHARS = 3000;
-
-// Why: Gmail encodes body parts as base64url.
-function decodePart(data) {
-  return Buffer.from(String(data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
-}
-
-// Why: finds the first part of the MIME tree with the given type that carries data.
-function findPart(part, mime) {
-  if (!part) return null;
-  if (part.mimeType === mime && part.body && part.body.data) return part;
-  for (const p of part.parts || []) { const hit = findPart(p, mime); if (hit) return hit; }
-  return null;
-}
-
-// Why: plain-text body (or stripped HTML when a mail has no text part), capped for the model and the keyword check.
-function bodyText(payload) {
-  const part = findPart(payload, 'text/plain') || findPart(payload, 'text/html');
-  const raw = part ? decodePart(part.body.data) : '';
-  const text = part && part.mimeType === 'text/html' ? htmlToText(raw) : raw;
-  return text.replace(/\s+/g, ' ').trim().slice(0, MAX_BODY_CHARS);
-}
-
-// Why: one header value by name, or ''.
-function header(payload, name) {
-  const h = ((payload || {}).headers || []).find(x => String(x.name).toLowerCase() === name);
-  return h ? h.value : '';
-}
-
 const s = $('Settings object').first().json.settings;
 const afterMs = $('Plan Gmail search').first().json.after_ms;
 const terms = triageTerms(s);
@@ -57,7 +29,7 @@ for (const it of $input.all()) {
   if (ignored(fromEmail)) continue;
   const subject = header(m.payload, 'subject');
   const head = `${subject} ${from.replace(/<[^>]*>/, '')}`.toLowerCase();
-  const body = bodyText(m.payload);
+  const body = bodyText(m.payload, MAX_BODY_CHARS);
   const text = `${subject} ${m.snippet || ''} ${body}`.toLowerCase();
   if (!terms.keywords.some(k => head.includes(k)) && !terms.strong.some(p => text.includes(p))) continue;
   kept.push({ gmail_id: m.id, internal_ms: internalMs, from, from_email: fromEmail, subject, snippet: m.snippet || '', body });

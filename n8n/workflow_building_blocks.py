@@ -48,10 +48,11 @@ def nid(workflow, name):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"huntstack/{workflow}/{name}"))
 
 
-def cred(kind):
-    """Why: a node without a configured credential is written without one instead of with a broken id."""
+def cred(kind, node_type=None):
+    """Why: a node without a configured credential is written without one instead of with a broken id.
+    node_type is n8n's credential type when it differs from the config key (the worker gateway's header auth is an httpHeaderAuth)."""
     c = CFG["credentials"][kind]
-    return {kind: {"id": c["id"], "name": c["name"]}} if c["id"] else None
+    return {node_type or kind: {"id": c["id"], "name": c["name"]}} if c["id"] else None
 
 
 def has_cred(kind):
@@ -167,6 +168,27 @@ class Workflow:
         if per_item:
             params["mode"] = "each"
         return self.add(name, "n8n-nodes-base.executeWorkflow", 1.2, params, **extra)
+
+    def webhook(self, name, path):
+        """Why: authenticated POST endpoint whose answer is sent by a Respond to Webhook node. The header-auth credential
+        is created by the owner; until then the node has none and n8n refuses to activate it (fails closed)."""
+        return self.add(name, "n8n-nodes-base.webhook", 2,
+                        {"httpMethod": "POST", "path": path, "authentication": "headerAuth",
+                         "responseMode": "responseNode", "options": {}},
+                        credentials=cred("workerGatewayHeaderAuth", "httpHeaderAuth"))
+
+    def respond(self, name, body_expr, code=200):
+        """Why: sends the JSON answer of a webhook. code may be a number or an n8n expression (`={{ $json.code }}`)."""
+        return self.add(name, "n8n-nodes-base.respondToWebhook", 1.1,
+                        {"respondWith": "json", "responseBody": body_expr, "options": {"responseCode": code}})
+
+    def drive_upload(self, name, file_name_expr, folder_id_expr, **extra):
+        """Why: uploads the binary field `data` of the incoming item into a Drive folder."""
+        return self.add(name, "n8n-nodes-base.googleDrive", 3,
+                        {"resource": "file", "operation": "upload", "inputDataFieldName": "data", "name": file_name_expr,
+                         "driveId": {"__rl": True, "mode": "list", "value": "My Drive"},
+                         "folderId": {"__rl": True, "mode": "id", "value": folder_id_expr}, "options": {}},
+                        credentials=cred("googleDriveOAuth2Api"), **extra)
 
     def start(self):
         """Why: entry point of a sub-workflow; passes the caller's items through unchanged."""

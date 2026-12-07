@@ -43,9 +43,31 @@ The router also enforces the shared rules: prompt caching on the system prompt, 
   - `other` mails are ignored. `Unmatched emails` gets only job mails with no recognisable company, or with a failed classification.
   - A row already in the target status is left alone, so re-running is safe. At most 200 messages (the oldest first) are handled per run; the rest follow on the next run.
   - Preview mode (`triage_preview` = TRUE) writes only to `Triage preview` and changes nothing else, including the checkpoint. It looks back `triage_lookback_days` instead of using `last_gmail_check`.
-- **Evening summary** (weekdays 18:30): adds jobs of today with fit at or above `fit_floor` and status `parked` to `Apply manually` if missing, then emails `notify_email`: applied or drafted today, size of the manual list with a link, today's rejections, interviews and info requests, today's `Agency report queue` counts by kind, today's model cost (from `Log`), top 3 parked reasons.
+- **Evening summary** (weekdays 18:30): adds jobs of today with fit at or above `fit_floor` and status `parked` to `Apply manually` if missing, then emails `notify_email`: applied or drafted today, size of the manual list with a link, today's browser worker results by status, rows stuck in `claimed`, today's rejections, interviews and info requests, today's `Agency report queue` counts by kind, today's model cost (from `Log`), top 3 parked reasons.
 
 Schedules follow `schedules_enabled` in `n8n/config.json`. A workflow also has to be activated (published) in n8n to run on schedule. Pause everything with `paused` = TRUE in `Settings`.
+
+## Phase 3: local browser worker (n8n side)
+
+Postings without an accepted apply email are no longer all sent to `Apply manually`. The Job Agent detects the application channel from the posting page (`n8n/src/shared/apply_channels.js` holds all rules: karriere.at form, Personio, rexx, softgarden, eRecruiter, SuccessFactors, Workday, Greenhouse, Lever, join.com, onlyfy, company page, email, LinkedIn, StepStone). Automatable channels (`karriere_at`, `personio`, `rexx`, `softgarden`, `greenhouse`, `lever`, `join`, `onlyfy`, `company_form`) get an `Applications` row with status `queued_portal`, `platform` = channel, `apply_url` and `cv_doc_id`, and are not added to `Apply manually`. All other channels (`workday`, `erecruiter`, `successfactors`, `linkedin`, `stepstone`, `email` without an accepted address, `unknown`) still go to `Apply manually`, with the channel named in the reason. LinkedIn and StepStone are never automated.
+
+A worker on the owner's Mac (built separately) does the browsing. It never touches Google: it talks only to the **Worker gateway** workflow (webhooks under `/webhook/huntstack-worker/`, header auth with the credential `workerGatewayHeaderAuth`; a missing or wrong header is refused by n8n before the workflow runs). Bad bodies get 400, an unknown result id 404, a result for a row that is not `claimed` 409, a daily LLM cap hit 429, a failing Sheet, Drive or model call 500.
+
+| Endpoint | Request body | Response |
+| --- | --- | --- |
+| `claim` | `{"worker_id"}` | `{"job":{"id","company","title","url","apply_url","channel","language","cover_letter","cv_file_name","cv_pdf_base64"},"candidate":{"first_name","last_name","email","phone","city","postcode","country","linkedin","salary_expectation","notice_period","work_permit"},"dry_run"}` or `{"job":null,"reason"}` (nothing queued, paused, or Profile rows missing) |
+| `result` | `{"id","status","note","screenshot_b64"?}` | `{"ok":true}` |
+| `llm` | `{"role":"fast","system","user","schema","max_tokens"}` | `{"ok","data","error"}`, or 429 over the daily cap |
+
+- `claim` picks the oldest `queued_portal` row and writes `status` = `claimed` and `worker_lock` = `<worker_id>|<ISO time>` in one update, then exports the tailored CV Doc as PDF. It refuses a Doc whose name does not contain the company (row becomes `failed`). `language` is guessed from the cover letter. Nothing is claimed when `paused` is TRUE. A `claimed` row is never re-queued automatically; the Evening summary lists rows still `claimed` as "stuck in browser worker: N" (they count as applied for the daily total). If `Applications` lacks the columns `worker_lock`, `apply_url` or `cv_doc_id`, the claim answers `{"job":null,"reason":"Applications lacks columns: ..."}`.
+- While picking, a queued row without `apply_url` or `cv_doc_id`, or whose `apply_url` equals that of another row in any status other than `queued_portal` or `parked`, is set to `needs_human` (`worker_note` says why) and appended to `Apply manually`; the next row is picked.
+- `result` statuses: `applied`, `filled_dry_run`, `needs_captcha`, `needs_human`, `failed`, `submitted_unconfirmed`. Only a `claimed` row accepts a result. It sets the row's status, `worker_note` and `updated_at` and clears `worker_lock`. `needs_human`, `failed`, `needs_captcha` and `filled_dry_run` are also appended to `Apply manually` with the note and the CV link (`submitted_unconfirmed` is not: the application probably went out; if that append fails the result is still accepted). A screenshot (PNG) is uploaded to `applications_folder` as `<cv_file_name>_<status>.png` and its link is appended to `worker_note`. The Evening summary counts today's worker results by status.
+- `llm` forwards to the LLM Router (role `fast` only, logged as workflow `Worker gateway`). At most `worker_llm_daily_cap` calls per day (Settings, default 50, counted from today's `Log` rows of that workflow); beyond that the answer is 429.
+- **How `dry_run` governs submission:** the gateway sends `dry_run` with every claim. `TRUE` (or anything other than `FALSE`): the worker fills the form, takes a screenshot and reports `filled_dry_run`, never submitting. `FALSE`: the worker submits automatically (no approval step), but only if both local guards on the Mac also allow it: `HUNTSTACK_ALLOW_SUBMIT=yes` and the job's adapter listed in `HUNTSTACK_SUBMIT_CHANNELS`. It never touches a captcha widget: it submits only if the widget passed by itself, otherwise it reports `needs_captcha`. **A dry run is not offline:** when the form has file inputs or contact fields, the worker still uploads the CV PDF and enters the contact data on the employer's ATS; it never creates accounts. Only the final submit is skipped.
+
+New `Applications` columns (add to the header row): `apply_url`, `cv_doc_id`, `worker_lock`, `worker_note`. New `Profile` rows (key / value, private values): `contact_first_name`, `contact_last_name`, `contact_email` (these three are required), `contact_phone`, `contact_city`, `contact_postcode`, `contact_country`, `contact_linkedin`, `contact_salary_expectation`, `contact_notice_period`, `contact_work_permit`. New `Applications.status` values: `queued_portal`, `claimed`, `filled_dry_run`, `needs_captcha`, `needs_human`, `failed`, `submitted_unconfirmed`. New `Settings` key: `worker_llm_daily_cap` (default 50).
+
+Setup in n8n: create an `HTTP Header Auth` credential (a header such as `X-Huntstack-Key` with a long random value), put its id in `credentials.workerGatewayHeaderAuth` in `n8n/config.json`, rebuild, upload `n8n/workflows/worker-gateway.json`, put the workflow id in `workflows.worker_gateway`, and activate it. Design and decisions: `docs/phase3_browser_worker_design.md`.
 
 ## Repository layout
 
@@ -109,7 +131,7 @@ Extra tabs (first row = headers):
 - `Unmatched emails`: `date`, `from`, `subject`, `type`, `company`, `role`, `gmail_link`
 - `Triage preview`: `date`, `from`, `subject`, `type`, `company`, `role`, `matched_application_id`, `planned_action`
 
-`Applications.status` values: `drafted`, `applied`, `parked`, plus (set by Inbox triage) `acknowledged`, `info_requested`, `interview`, `rejected`.
+`Applications.status` values: `drafted`, `applied`, `parked`, `queued_portal`, `claimed` and the worker statuses (see Phase 3), plus (set by Inbox triage) `acknowledged`, `info_requested`, `interview`, `rejected`.
 
 ## Setup for a fresh clone
 

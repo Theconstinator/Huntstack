@@ -1,11 +1,13 @@
 // WHY: Gets the full posting text (karriere.at embeds it as a JobPosting JSON block) and turns each job into
 //      a scoring request for the `fast` model. Emails found in the text are kept so the score step cannot
 //      invent an application address. Also keeps variants rejected at this company out of the best_cv choices.
+//      Detects the application channel and apply URL from the raw HTML (shared/apply_channels.js) and carries them on the job.
 //      An expired posting is flagged `expired` and sent on as a noop item, so no scoring call is spent on it.
 // UPSTREAM: "Fetch job pages" HTTP node (one item per job, paired with normalize_and_filter_jobs.js).
 // DOWNSTREAM: "LLM Router (score)" (noop items pass through without a call), then select_jobs_to_apply.js.
 // @include shared/html_to_text.js
 // @include shared/job_identity.js
+// @include shared/apply_channels.js
 
 // Why: the JobPosting description is cleaner than the whole page; fall back to page text. validThrough
 //      (expiry date) is returned with it so expired postings can be dropped.
@@ -43,6 +45,11 @@ const posting = failed ? { text: job.snippet || '', validThrough: '' } : posting
 job.description = posting.text.slice(0, 8000);
 job.valid_through = posting.validThrough;
 job.page_fetch_failed = !!failed;
+// Why: channel decides later whether the job is queued for the browser worker or listed under Apply manually; a failed page fetch still uses the URL.
+const found = detectApplyChannel(failed ? '' : $json.data, job.url);
+job.channel = found.channel;
+job.apply_url = found.apply_url;
+job.automatable = AUTOMATABLE_CHANNELS.includes(found.channel);
 job.emails_in_posting = [...new Set((job.description.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).map(e => e.toLowerCase()))];
 if (isExpired(job, ctx.today)) { job.expired = true; return { json: { job, noop: true } }; }
 return {

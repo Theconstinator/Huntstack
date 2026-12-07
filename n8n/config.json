@@ -34,6 +34,10 @@
     "googlePalmApi": {
       "id": "",
       "name": "Google Gemini account"
+    },
+    "workerGatewayHeaderAuth": {
+      "id": "",
+      "name": "Worker gateway header auth"
     }
   },
   "workflows": {
@@ -43,6 +47,7 @@
     "job_agent": "6Yn6O0Ajp9kuPZJY",
     "smoke_test": "",
     "inbox_triage": "OtnQ8nTktiJIxO6V",
-    "evening_summary": "mjyYSF5RsCwkhOXT"
+    "evening_summary": "mjyYSF5RsCwkhOXT",
+    "worker_gateway": ""
   }
 }

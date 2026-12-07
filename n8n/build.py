@@ -149,6 +149,9 @@ def process_job():
     w.sheet_write("Append to Applications", "Applications", onError="continueRegularOutput")
     w.code("Build company row", "process_job/build_company_row.js", per_item=True)
     w.sheet_write("Update Companies", "Companies", match_column="company", onError="continueRegularOutput")
+    w.is_true("Portal channel?", "$json.job.automatable === true")
+    w.code("Build queued portal row", "process_job/build_queued_portal_row.js", per_item=True)
+    w.sheet_write("Append queued to Applications", "Applications", onError="continueRegularOutput")
     w.code("Build manual row", "process_job/build_manual_row.js", per_item=True)
     w.sheet_write("Append to Apply manually", "Apply manually", onError="continueRegularOutput")
     w.code("Build parked rows", "process_job/build_parked_rows.js")
@@ -171,7 +174,10 @@ def process_job():
                     "Create Gmail draft", "Send application email"]:
         w.link(failing, "Build parked rows", out=1)
     w.link("Apply by email?", "Build application email", out=0)
-    w.link("Apply by email?", "Build manual row", out=1)
+    w.link("Apply by email?", "Portal channel?", out=1)
+    w.link("Portal channel?", "Build queued portal row", out=0)
+    w.link("Portal channel?", "Build manual row", out=1)
+    w.chain("Build queued portal row", "Append queued to Applications", "Build company row")  # then the email path's company update
     w.link("Build application email", "Dry run?")
     w.link("Dry run?", "Create Gmail draft", out=0)
     w.link("Dry run?", "Send application email", out=1)
@@ -264,6 +270,124 @@ def evening_summary():
     return w
 
 
+def worker_gateway():
+    """Phase 3a: authenticated webhooks the local browser worker calls (claim a queued job, report a result,
+    ask the LLM Router). Every path ends in exactly one Respond to Webhook node. Each endpoint has its
+    own error and rejection responders, so no branch has to rejoin; a failing Sheet, Drive, Gmail or router call answers 500."""
+    w = Workflow("Worker gateway", on_error_alert())
+    ok_body = "={{ JSON.stringify($json.response) }}"
+    err_body = ("={{ JSON.stringify({ ok: false, error: String(($json.error && ($json.error.message || $json.error.description || $json.error)) "
+                "|| 'internal error').slice(0, 300) }) }}")
+    rejected_body = "={{ JSON.stringify({ ok: false, error: $json.error }) }}"
+
+    def endpoint(key, path):
+        """Why: webhook, request check, valid? IF, plus the rejection and error responders every endpoint needs."""
+        w.webhook(f"{key} webhook", f"huntstack-worker/{path}")
+        w.code(f"Check {path} request", f"worker_gateway/check_{path}_request.js")
+        w.is_true(f"{key} request valid?", "$json.ok === true")
+        w.respond(f"Respond rejected ({path})", rejected_body, "={{ $json.code }}")
+        w.respond(f"Respond error ({path})", err_body, 500)
+        w.chain(f"{key} webhook", f"Check {path} request", f"{key} request valid?")
+        w.link(f"{key} request valid?", f"Respond rejected ({path})", out=1)
+
+    def fail_to(node, path):
+        """Why: sends a node's error output to the endpoint's 500 responder."""
+        w.link(node, f"Respond error ({path})", out=1)
+
+    # ---- claim ------------------------------------------------------------------------------------
+    endpoint("Claim", "claim")
+    w.sheet_read("Read Settings (claim)", "Settings", onError="continueErrorOutput")
+    w.code("Claim settings", "worker_gateway/claim_settings.js")
+    w.is_true("Claim paused?", "$json.settings.paused === true")
+    w.respond("Respond no job", "={{ JSON.stringify({ job: null, reason: $json.reason || '' }) }}")
+    w.sheet_read("Read Profile (claim)", "Profile", executeOnce=True, alwaysOutputData=True, onError="continueErrorOutput")
+    w.sheet_read("Read Applications (claim)", "Applications", executeOnce=True, alwaysOutputData=True, onError="continueErrorOutput")
+    w.code("Pick claimable row", "worker_gateway/pick_claimable_row.js")
+    w.route("Route pick", "_target", ["flag", "manual", "claim"])
+    w.sheet_write("Flag unworkable row", "Applications", match_column="id", ignore_extra=True, onError="continueRegularOutput")
+    w.sheet_write("Append flagged to Apply manually", "Apply manually", onError="continueRegularOutput")
+    w.is_true("Claim found a job?", "$json.noop !== true")
+    w.sheet_write("Lock row", "Applications", match_column="id", ignore_extra=True, onError="continueErrorOutput")
+    doc_id = "{{ $('Pick claimable row').first().json.claim.row.cv_doc_id }}"
+    w.http("Get CV doc name", "GET", f"={GOOGLE_API}/drive/v3/files/{doc_id}?fields=name&supportsAllDrives=true",
+           cred_kind="googleDriveOAuth2Api")
+    w.http("Export claimed CV as PDF", "GET", f"={GOOGLE_API}/drive/v3/files/{doc_id}/export?mimeType=application/pdf",
+           cred_kind="googleDriveOAuth2Api", response="file")
+    w.code("Build claim response", "worker_gateway/build_claim_response.js", onError="continueErrorOutput")
+    w.respond("Respond claim", ok_body)
+    w.code("Mark claim failed", "worker_gateway/mark_claim_failed.js")
+    w.sheet_write("Update failed claim row", "Applications", match_column="id", ignore_extra=True, onError="continueErrorOutput")
+    w.chain("Claim request valid?", "Read Settings (claim)", "Claim settings", "Claim paused?")
+    w.link("Claim paused?", "Respond no job", out=0)
+    w.link("Claim paused?", "Read Profile (claim)", out=1)
+    w.chain("Read Profile (claim)", "Read Applications (claim)", "Pick claimable row", "Route pick")
+    w.link("Route pick", "Flag unworkable row", out=0)  # these two branches end; the claim answer does not wait for them
+    w.link("Route pick", "Append flagged to Apply manually", out=1)
+    w.link("Route pick", "Claim found a job?", out=2)
+    w.link("Claim found a job?", "Respond no job", out=1)
+    w.link("Claim found a job?", "Lock row", out=0)
+    w.chain("Lock row", "Get CV doc name", "Export claimed CV as PDF", "Build claim response", "Respond claim")
+    for failing in ["Read Settings (claim)", "Read Profile (claim)", "Read Applications (claim)", "Lock row", "Update failed claim row"]:
+        fail_to(failing, "claim")
+    for failing in ["Get CV doc name", "Export claimed CV as PDF", "Build claim response"]:
+        w.link(failing, "Mark claim failed", out=1)
+    w.chain("Mark claim failed", "Update failed claim row")
+    w.link("Update failed claim row", "Respond error (claim)", out=0)
+
+    # ---- result -----------------------------------------------------------------------------------
+    endpoint("Result", "result")
+    w.sheet_read("Read Applications (result)", "Applications", filter_id_expr="={{ $json.id }}", alwaysOutputData=True,
+                 onError="continueErrorOutput")
+    w.sheet_read("Read Settings (result)", "Settings", executeOnce=True, onError="continueErrorOutput")
+    w.code("Plan result", "worker_gateway/plan_result.js")
+    w.is_true("Result plan ok?", "$json.ok === true")
+    w.is_true("Has screenshot?", "$json.has_screenshot === true")
+    w.http("Get CV doc name (result)", "GET",
+           f"={GOOGLE_API}/drive/v3/files/{{{{ $('Plan result').first().json.row.cv_doc_id }}}}?fields=name&supportsAllDrives=true",
+           cred_kind="googleDriveOAuth2Api", on_error="continueRegularOutput")
+    w.code("Build screenshot file", "worker_gateway/build_screenshot_file.js")
+    w.drive_upload("Upload screenshot", "={{ $json.file_name }}", "={{ $('Plan result').first().json.folder_id }}",
+                   onError="continueRegularOutput")
+    w.code("Build result row", "worker_gateway/build_result_row.js")
+    w.sheet_write("Update result row", "Applications", match_column="id", ignore_extra=True, onError="continueErrorOutput")
+    w.code("Build result manual row", "worker_gateway/build_result_manual_row.js")
+    w.is_true("Needs manual row?", "$json.noop !== true")
+    w.sheet_write("Append result to Apply manually", "Apply manually", onError="continueRegularOutput")
+    w.respond("Respond result ok", "={{ JSON.stringify({ ok: true }) }}")
+    w.link("Result request valid?", "Read Applications (result)", out=0)
+    w.chain("Read Applications (result)", "Read Settings (result)", "Plan result", "Result plan ok?")
+    w.link("Result plan ok?", "Has screenshot?", out=0)
+    w.link("Result plan ok?", "Respond rejected (result)", out=1)
+    w.link("Has screenshot?", "Get CV doc name (result)", out=0)
+    w.link("Has screenshot?", "Build result row", out=1)
+    w.chain("Get CV doc name (result)", "Build screenshot file", "Upload screenshot", "Build result row", "Update result row",
+            "Build result manual row", "Needs manual row?")
+    w.link("Needs manual row?", "Append result to Apply manually", out=0)
+    w.link("Needs manual row?", "Respond result ok", out=1)
+    w.link("Append result to Apply manually", "Respond result ok", out=0)
+    for failing in ["Read Applications (result)", "Read Settings (result)", "Update result row"]:
+        fail_to(failing, "result")
+
+    # ---- llm --------------------------------------------------------------------------------------
+    endpoint("LLM", "llm")
+    w.sheet_read("Read Models (llm)", "Models", executeOnce=True, onError="continueErrorOutput")
+    w.sheet_read("Read Settings (llm)", "Settings", executeOnce=True, onError="continueErrorOutput")
+    w.sheet_read("Read Log (llm)", "Log", executeOnce=True, alwaysOutputData=True, onError="continueErrorOutput")
+    w.code("Build gateway LLM call", "worker_gateway/build_gateway_llm_call.js")
+    w.is_true("LLM request ready?", "$json.ok === true")
+    w.call_workflow("LLM Router (gateway)", "llm_router", per_item=True, onError="continueErrorOutput")
+    w.code("Build llm response", "worker_gateway/build_llm_response.js")
+    w.respond("Respond llm", ok_body)
+    w.link("LLM request valid?", "Read Models (llm)", out=0)
+    w.chain("Read Models (llm)", "Read Settings (llm)", "Read Log (llm)", "Build gateway LLM call", "LLM request ready?")
+    w.link("LLM request ready?", "LLM Router (gateway)", out=0)
+    w.link("LLM request ready?", "Respond rejected (llm)", out=1)
+    w.chain("LLM Router (gateway)", "Build llm response", "Respond llm")
+    for failing in ["Read Models (llm)", "Read Settings (llm)", "Read Log (llm)", "LLM Router (gateway)"]:
+        fail_to(failing, "llm")
+    return w
+
+
 def error_handler():
     """Emails the workflow name, node and error whenever another Huntstack workflow crashes."""
     w = Workflow("Error handler")
@@ -294,7 +418,8 @@ if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     for fname, build in [("llm-router.json", llm_router), ("job-agent-v0.json", job_agent),
                          ("process-one-job.json", process_job), ("inbox-triage.json", inbox_triage),
-                         ("evening-summary.json", evening_summary), ("error-handler.json", error_handler),
+                         ("evening-summary.json", evening_summary), ("worker-gateway.json", worker_gateway),
+                         ("error-handler.json", error_handler),
                          ("smoke-test.json", smoke_test)]:
         (OUT / fname).write_text(json.dumps(build().json(), indent=2, ensure_ascii=False) + "\n")
         print("wrote", OUT / fname)

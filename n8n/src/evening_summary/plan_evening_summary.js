@@ -1,5 +1,6 @@
 // WHY: Builds the end-of-day picture from the tracker tabs: adds good jobs that fell through to "Apply manually",
-//      then composes one email (applied today, manual list, rejections, interviews, cost, top parked reasons).
+//      then composes one email (applied today, manual list, browser worker results and stuck claims, rejections, interviews, cost,
+//      top parked reasons).
 // UPSTREAM: "Settings object", "Read Applications", "Read Apply manually", "Read Log", "Read Agency report queue", "Fetch sheet tab ids"
 //           (Sheets metadata, used only to link to the right tab; may have failed).
 // DOWNSTREAM: "Route summary actions" Switch: `manual` items to "Append to Apply manually", `email` to "Send evening summary".
@@ -29,6 +30,10 @@ const line = r => `- ${r.company}: ${r.title} (fit ${r.fit || '-'}, ${r.status})
 const applied = apps.filter(r => isToday(r.date) && !NOT_APPLIED_STATUSES.includes(r.status));
 const rejected = apps.filter(r => r.status === 'rejected' && isToday(r.updated_at));
 const interviews = apps.filter(r => r.status === 'interview' && isToday(r.updated_at));
+// Why: portal rows (they have an apply_url) whose worker result came in today, counted by status; a row left `claimed` means the worker never reported back.
+const workerToday = apps.filter(r => r.apply_url && WORKER_RESULT_STATUSES.includes(r.status) && isToday(r.updated_at));
+const workerCounts = WORKER_RESULT_STATUSES.map(st => [st, workerToday.filter(r => r.status === st).length]).filter(([, n]) => n);
+const stuck = apps.filter(r => r.status === 'claimed');
 const needReply = apps.filter(r => r.status === 'info_requested' && isToday(r.updated_at));
 // Why: the queue is the complete record of mail activity (also applications made outside the agent), counted by kind.
 const queueToday = allJson('Read Agency report queue').filter(r => isToday(r.date));
@@ -44,6 +49,8 @@ const text = [
   `Evening summary ${today}`, '',
   `Applied or drafted today: ${applied.length}`, ...applied.map(line), '',
   `Apply manually list: ${manual.length + manualRows.length} jobs (${manualRows.length} added by this summary)`, manualLink, '',
+  `Browser worker results today: ${workerCounts.length ? workerCounts.map(([st, n]) => `${st} ${n}`).join(', ') : 'none'}`,
+  `stuck in browser worker: ${stuck.length}`, ...stuck.map(r => `- ${r.company}: ${r.title}`), '',
   `Rejections today: ${rejected.length}`, ...rejected.map(line), '',
   `Interviews today: ${interviews.length}`, ...interviews.map(line), '',
   `Employer asked for information today: ${needReply.length}`, ...needReply.map(line), '',

@@ -21,7 +21,7 @@ const lines = [
   `Found on job boards: ${f.found || 0}`,
   `New after filters: ${f.new_jobs || 0}, of which re-applications after a rejection: ${f.reapplied || 0}  (dropped: ${JSON.stringify(f.dropped || {})})`,
   `Scored: ${sel.scored || 0}, expired postings dropped: ${sel.expired || 0}, above fit floor: ${sel.above_floor || 0}, selected this run: ${sel.selected || 0} (room left in daily cap: ${sel.room === undefined ? '-' : sel.room})`,
-  `Drafted: ${count('drafted')}, applied: ${count('applied')}, apply manually: ${count('manual')}, parked: ${count('parked')}, skipped: ${count('skipped')}`,
+  `Drafted: ${count('drafted')}, applied: ${count('applied')}, queued for browser worker: ${count('queued')}, apply manually: ${count('manual')}, parked: ${count('parked')}, skipped: ${count('skipped')}`,
   '',
   `Cost this run: $${total.toFixed(4)} (extract $${Number(f.extract_cost || 0).toFixed(4)}, scoring $${Number(sel.score_cost || 0).toFixed(4)}, tailoring $${jobCost.toFixed(4)})`,
   `Average per tailored job: $${tailored ? (jobCost / tailored).toFixed(4) : '0'}`,

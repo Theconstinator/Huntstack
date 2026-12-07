@@ -4,7 +4,11 @@
 //           inbox_triage/plan_triage_actions.js.
 
 // Why: parked jobs were not applied to; every other status (acknowledged, rejected, interview...) was.
+// `claimed` (a browser worker has the job) and `queued_portal` are not listed on purpose: they count towards the daily total.
 const NOT_APPLIED_STATUSES = ['parked'];
+
+// Why: the statuses the browser worker may report for a job (the `result` endpoint accepts exactly these).
+const WORKER_RESULT_STATUSES = ['applied', 'filled_dry_run', 'needs_captcha', 'needs_human', 'failed', 'submitted_unconfirmed'];
 
 // Why: the daily total counts tailored applications of both tabs: today's non-parked Applications rows plus today's
 //      Apply manually rows (applied by hand); a job in both tabs (parked jobs are written to both) counts once, by id.
