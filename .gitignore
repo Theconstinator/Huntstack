@@ -27,3 +27,9 @@ browser_worker/screenshots/
 browser_worker/state/
 __pycache__/
 .pytest_cache/
+
+# Images and local config never belong in the public repo
+*.png
+*.jpg
+*.jpeg
+n8n/config.local.json
