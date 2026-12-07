@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<!-- Why: offline stand-in for an unknown ATS form, for the generic filler. Query flags: extra=1 adds a required
+     question the worker cannot answer (needs_human); careers=1 removes the job title (generic careers page);
+     pretick=1 adds a pre-ticked optional box of unknown purpose (must end unticked); reject=1 makes submit show a
+     validation error instead of a confirmation; disabled=1 disables the submit button; entry=1 replaces the form
+     with a posting page whose only "Bewerben" control is a submit button of another form (must not be clicked). -->
+<html lang="en"><head><meta charset="utf-8"><title>Careers at Beispiel Firma GmbH</title></head>
+<body>
+<h1>Apply to Beispiel Firma GmbH</h1>
+<h2 id="title">Softwareentwickler (w/m/d)</h2>
+<form onsubmit="return false">
+  <label for="n">Full name *</label><input id="n" type="text" required>
+  <label for="e">Email address *</label><input id="e" type="email" required>
+  <label for="co">Country *</label>
+  <select id="co" required><option value="">Choose</option><option value="at">Austria</option><option value="de">Germany</option></select>
+  <label for="m">Why do you want to work with us? Cover letter</label><textarea id="m"></textarea>
+  <label for="cv">Resume / CV *</label><input id="cv" type="file" required>
+  <div id="extra"></div>
+  <label><input type="checkbox" id="nl" checked> Subscribe me to the newsletter</label>
+  <div id="pretick"></div>
+  <label><input type="checkbox" id="pp" required> I agree to the processing of my personal data for this application *</label>
+  <button type="submit" id="send" onclick="window.__submitted=true;document.body.innerHTML=location.search.includes('reject=1')
+    ? '<p>This field is required.</p>' : '<h1>Thank you for applying</h1>'">Submit application</button>
+</form>
+<script>
+const q = location.search;
+if (q.includes('extra=1')) document.getElementById('extra').innerHTML =
+  '<label for="x">Do you hold a valid forklift licence? *</label><input id="x" type="text" required>';
+if (q.includes('careers=1')) document.getElementById('title').remove();
+if (q.includes('pretick=1')) document.getElementById('pretick').innerHTML =
+  '<label><input type="checkbox" id="age" checked> Ich bin über 18 Jahre alt</label>';
+if (q.includes('disabled=1')) document.getElementById('send').disabled = true;
+if (q.includes('entry=1')) document.querySelector('form').outerHTML =
+  '<form onsubmit="return false"><button type="submit" onclick="window.__submitted=true">Jetzt bewerben</button></form>';
+</script>
+</body></html>

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- Why: offline stand-in for the karriere.at guest apply form (same labels, placeholders and flow), for tests only.
+     The job-alert box starts pre-ticked: the worker must untick it. -->
+<html lang="de"><head><meta charset="utf-8"><title>Bewerbung bei Beispiel Firma GmbH</title></head>
+<body>
+<h1>Bewerbung bei Beispiel Firma GmbH</h1>
+<p>Softwareentwickler (w/m/d)</p>
+<div id="login"><button type="button" onclick="document.getElementById('login').hidden=true;document.getElementById('app').hidden=false;document.getElementById('modal').hidden=false">Als Gast fortfahren</button></div>
+<div id="modal" hidden><p>Lebenslauf hochladen, Bewerbung ausgefüllt.</p>
+  <button type="button" onclick="document.getElementById('modal').hidden=true">Daten lieber manuell eintragen</button></div>
+<form id="app" hidden onsubmit="return false">
+  <label>Lebenslauf hochladen <input type="file" onchange="document.getElementById('cvname').textContent=this.files[0].name"></label>
+  <span id="cvname"></span>
+  <button type="button">Neutrale Anrede</button>
+  <input type="text" placeholder="Vorname"><input type="text" placeholder="Nachname"><input type="text" placeholder="E-Mail-Adresse">
+  <button type="button" id="reka-popover-trigger-v-6">+43</button><input type="text" placeholder="123456789">
+  <label>Unterlagen hochladen <input type="file"></label>
+  <label><input type="checkbox" id="c1"> karriere.at Datenschutzerklärung *</label>
+  <label><input type="checkbox" id="c2"> Beispiel Firma GmbH Datenschutzerklärung *</label>
+  <label><input type="checkbox" id="c3" checked> Ich möchte Job-Alerts und den Newsletter erhalten</label>
+  <button type="submit" onclick="window.__submitted=true;document.body.innerHTML='<h1>Vielen Dank</h1><p>Ihre Bewerbung wurde gesendet.</p>'">Bewerbung abschließen</button>
+</form>
+<iframe src="https://www.google.com/recaptcha/api2/anchor?size=invisible&k=test" width="256" height="60"></iframe>
+<textarea name="g-recaptcha-response" style="display:none"></textarea>
+</body></html>

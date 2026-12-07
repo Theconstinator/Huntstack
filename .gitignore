@@ -19,3 +19,11 @@ n8n/exports/
 *.rtf
 
 .claude/settings.local.json
+
+# Browser worker: local venv, secrets, screenshots (they show personal data), run state
+browser_worker/.venv/
+browser_worker/.env
+browser_worker/screenshots/
+browser_worker/state/
+__pycache__/
+.pytest_cache/

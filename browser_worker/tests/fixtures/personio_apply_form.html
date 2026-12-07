@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- Why: offline stand-in for a jobs.personio.de apply form (same field names), for tests only.
+     Query flags: turnstile=passed simulates a Turnstile widget that already passed (otherwise it is unsolved);
+     avail_required=1 makes "Verfügbar ab" required (no start date is known, so needs_human); newsletter=1 adds a
+     newsletter form with its own submit button before the application form (must never be clicked). -->
+<html lang="de"><head><meta charset="utf-8"><title>Beispiel Firma GmbH - Karriere</title></head>
+<body>
+<h1>Softwareentwickler (w/m/d)</h1>
+<p>Wir freuen uns über Ihr Interesse an der Beispiel Firma GmbH. Bitte füllen Sie das folgende kurze Formular aus.</p>
+<div id="nl"></div>
+<form onsubmit="return false">
+  <label>Vorname* <input type="text" name="first_name" id="field-first_name"></label>
+  <label>Nachname* <input type="text" name="last_name" id="field-last_name"></label>
+  <label>E-Mail* <input type="email" name="email" id="field-email"></label>
+  <label>Telefon* <input type="text" name="phone" id="field-phone"></label>
+  <label>Verfügbar ab <input type="text" name="available_from" id="field-available_from"></label>
+  <label>Gehaltsvorstellung* <input type="text" name="salary_expectations" id="field-salary_expectations" required></label>
+  <label>Lebenslauf* <input type="file" name="documents.cv" id="doc-input-cv"></label>
+  <label>Anschreiben* <input type="file" name="documents.cover-letter" id="doc-input-cover-letter"></label>
+  <label><input type="checkbox" id="talent"> Ich möchte im Talentpool für weitere Stellen aufgenommen werden</label>
+  <label><input type="checkbox" id="privacy" required> Ich stimme der Datenschutzerklärung zu *</label>
+  <button type="submit" onclick="window.__submitted=true;document.body.innerHTML='<h1>Vielen Dank für Ihre Bewerbung!</h1>'">Bewerbung senden</button>
+  <iframe src="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile" width="300" height="65"></iframe>
+  <input type="hidden" name="cf-turnstile-response" id="ts">
+</form>
+<script>
+const q = location.search;
+if (q.includes('turnstile=passed')) document.getElementById('ts').value = 'token-abc';
+if (q.includes('avail_required=1')) document.getElementById('field-available_from').required = true;
+if (q.includes('newsletter=1')) document.getElementById('nl').innerHTML = '<form onsubmit="return false">' +
+  '<input type="email" name="nl_email" value="x@example.com"><button type="submit" onclick="window.__newsletter=true">Abonnieren</button></form>';
+</script>
+</body></html>
