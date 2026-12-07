@@ -20,15 +20,17 @@ An automated job-hunting assistant for Austria, built on n8n.
 
 ## Setup
 
-A guided setup is being built: you enter your API key, your n8n details, answer a few questions and upload your CVs.
+You need a paid n8n Cloud plan or a self-hosted n8n (both have the API), an LLM API key, a Google account and your CVs. Then run:
 
-For now:
+```sh
+python3 setup.py
+```
 
-- Put your Sheet id and your n8n credential and workflow ids in `n8n/config.json`.
-- Build the workflows with `python3 n8n/build.py`.
-- Import `n8n/workflows/*.json` into n8n.
-- Create the Google Sheet (tabs Settings, Profile, Models, Sources, Applications and others; the full layout ships with the guided setup) and put your fact bank and CV templates in Google Drive (`fact_bank_doc` and `template_<variant>` in Settings).
-- Browser worker (optional): see `browser_worker/README.md`.
+It asks for your keys and a few questions, creates the Sheet and your CV templates, deploys the workflows and checks them. It saves its progress in `private/` (git-ignored) and can be run again to continue.
+
+On the n8n free trial there is no API: run `python3 n8n/build.py`, import `n8n/workflows/*.json` by hand and fill the Sheet as described in `n8n/sheet_schema.json`.
+
+Browser worker (optional): see `browser_worker/README.md`.
 
 ## Safety defaults
 
@@ -41,7 +43,8 @@ For now:
 ## Development
 
 ```sh
-node --test n8n/tests/apply_channels.test.js
+node --test n8n/tests/*.test.js
+python3 -m pytest -q n8n/tests tests
 browser_worker/.venv/bin/python -m pytest browser_worker -q
 python3 n8n/build.py
 ```
