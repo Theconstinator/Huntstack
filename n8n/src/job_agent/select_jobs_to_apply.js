@@ -1,10 +1,11 @@
 // WHY: Counts and drops expired postings (flagged by extract_job_descriptions.js), adjusts the model's fit in code
 //      (missing must-haves, core stack missing), accepts an application email only when the posting asks for it,
 //      then keeps jobs at or above fit_floor, best first, up to min(what is left of today's daily_cap, run_cap)
-//      (volume mode: no per-company limits). Jobs above the floor beyond the cap are not stored; they come back and are scored again next run.
+//      (volume mode: no per-company limits). Also returns `scored_rows` (below-floor and expired jobs) for the Scored tab. Jobs above the floor beyond the cap are not stored; they come back and are scored again next run.
 // UPSTREAM: "LLM Router (score)" (expired jobs arrive as noop items with job.expired); TECH_TERMS and mentionsTech from shared/tech_terms.js.
-// DOWNSTREAM: "Any selected?" IF, then "Loop over jobs" -> "Process one job". build_run_report.js reads `stats` from item 0.
+// DOWNSTREAM: "Build scored rows" (reads scored_rows from item 0), "Any selected?" IF, then "Loop over jobs" -> "Process one job". build_run_report.js reads `stats` from item 0.
 // @include shared/tech_terms.js
+// @include shared/scored_jobs.js
 // Why: the model scores 72-82 even with hard requirements missing, so the penalty is enforced here:
 //      15 points per missing must-have (at most 3 counted), and a cap of 35 when a known technology term
 //      (TECH_TERMS) appears both in a missing item and in the job title (the core stack is missing).
@@ -34,10 +35,11 @@ const s = ctx.settings;
 let scoreCost = 0;
 const scored = [], unscored = [];
 let expired = 0;
+const scoredRowsOut = [];
 for (const it of $input.all()) {
   const { job, llm, cost_so_far } = it.json;
   scoreCost += (llm && llm.cost_usd) || 0;
-  if (job.expired) { expired++; continue; }
+  if (job.expired) { expired++; scoredRowsOut.push(scoredRow(job, undefined, ctx.today)); continue; }
   if (!llm || !llm.ok) { unscored.push(`${job.company}: ${llm ? llm.error : 'no result'}`); continue; }
   const d = llm.data;
   const missing = Array.isArray(d.must_haves_missing) ? d.must_haves_missing : [];
@@ -50,8 +52,10 @@ for (const it of $input.all()) {
 const above = scored.filter(j => j.fit >= s.fit_floor).sort((a, b) => b.fit - a.fit);
 // Why: hourly top-up runs take at most run_cap jobs (default 8) so the daily cap fills gradually.
 const runCap = Number(s.run_cap) > 0 ? Number(s.run_cap) : 8;
+// Why: only below-floor jobs are remembered; above-floor jobs either get an Applications row or must come back when the cap leaves them out.
+for (const j of scored.filter(j => j.fit < s.fit_floor)) scoredRowsOut.push(scoredRow(j, j.fit, ctx.today));
 const selected = above.slice(0, Math.min(ctx.room, runCap));
 const stats = { scored: scored.length, unscored, expired, above_floor: above.length, selected: selected.length, room: ctx.room, score_cost: scoreCost };
-if (!selected.length) return [{ json: { noop: true, stats } }];
+if (!selected.length) return [{ json: { noop: true, stats, scored_rows: scoredRowsOut } }];
 const jobCtx = { settings: s, models: ctx.models, profile: ctx.profile, fact_bank: ctx.fact_bank, companies: ctx.companies, today: ctx.today };
-return selected.map((job, i) => ({ json: i === 0 ? { job, ctx: jobCtx, stats } : { job, ctx: jobCtx } }));
+return selected.map((job, i) => ({ json: i === 0 ? { job, ctx: jobCtx, stats, scored_rows: scoredRowsOut } : { job, ctx: jobCtx } }));

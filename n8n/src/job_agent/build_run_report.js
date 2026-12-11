@@ -27,6 +27,7 @@ const lines = [
   `Average per tailored job: $${tailored ? (jobCost / tailored).toFixed(4) : '0'}`,
   '', 'Jobs:', ...sums.map(x => `- [${x.outcome}] ${x.company || '?'}: ${x.title || ''} (fit ${x.fit || '-'}${typeof x.fit_model === 'number' && x.fit_model !== x.fit ? `, model ${x.fit_model}` : ''})${(x.must_haves_missing || []).length ? ' | missing: ' + x.must_haves_missing.join('; ') : ''}${x.reason ? ' | ' + x.reason : ''}${x.cv_link ? ' | ' + x.cv_link : ''}`),
   '', 'Parked reasons:', ...Object.entries(reasons).map(([r, n]) => `- ${n}x ${r}`),
+  ...(ctx.scored_tab_missing ? ['', 'Scored tab is missing: every posting was scored again this run. Create it (see sheet_schema.json).'] : []),
   ...(f.page_errors && f.page_errors.length ? ['', 'Source pages that failed:', ...f.page_errors.map(e => '- ' + e)] : []),
   ...(sel.unscored && sel.unscored.length ? ['', 'Jobs that could not be scored:', ...sel.unscored.map(e => '- ' + e)] : []),
 ];

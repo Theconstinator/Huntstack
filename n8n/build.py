@@ -83,6 +83,8 @@ def job_agent():
     w.code("Settings object", "shared/settings_rows_to_object.js")
     reads = [w.sheet_read(f"Read {tab}", tab, executeOnce=True, alwaysOutputData=True)
              for tab in ["Models", "Profile", "Sources", "Applications", "Apply manually", "Companies"]]
+    # Why: the id and scored_at columns are enough for the memory (the tab grows large); a Sheet without the tab must not stop the run.
+    reads.append(w.sheet_read("Read Scored", "Scored", range="A:B", executeOnce=True, alwaysOutputData=True, onError="continueRegularOutput"))
     w.http("Fetch fact bank", "GET",
            f"={GOOGLE_API}/drive/v3/files/{{{{ $('Settings object').first().json.settings.fact_bank_doc }}}}/export?mimeType=text/plain",
            cred_kind="googleDriveOAuth2Api", response="text", on_error="stopWorkflow", executeOnce=True)
@@ -100,6 +102,8 @@ def job_agent():
     w.code("Extract job descriptions", "job_agent/extract_job_descriptions.js", per_item=True)
     w.call_workflow("LLM Router (score)", "llm_router", per_item=True)
     w.code("Select jobs to apply", "job_agent/select_jobs_to_apply.js")
+    w.code("Build scored rows", "job_agent/build_scored_rows.js")
+    w.sheet_write("Append to Scored", "Scored", onError="continueRegularOutput")
     w.is_true("Any selected?", "$json.noop !== true")
     w.add("Loop over jobs", "n8n-nodes-base.splitInBatches", 3, {"batchSize": 1, "options": {}})
     w.call_workflow("Process one job", "process_job", onError="continueRegularOutput")
@@ -116,6 +120,8 @@ def job_agent():
             "Any new jobs?")
     w.link("Any new jobs?", "Fetch job pages", out=0)  # false (nothing new) ends silently
     w.chain("Fetch job pages", "Extract job descriptions", "LLM Router (score)", "Select jobs to apply", "Any selected?")
+    w.link("Select jobs to apply", "Build scored rows")  # second branch: remember what was scored; n8n runs it independently of the selection
+    w.link("Build scored rows", "Append to Scored")
     w.link("Any selected?", "Loop over jobs", out=0)  # false (nothing selected) ends silently: the report only covers runs that processed jobs
     w.link("Loop over jobs", "Build run report", out=0)  # done
     w.link("Loop over jobs", "Process one job", out=1)   # next job

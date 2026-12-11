@@ -47,6 +47,13 @@
           "description": "Minimum fit score (0-100) for a job to be tailored."
         },
         {
+          "key": "rescore_after_days",
+          "default": "30",
+          "required": false,
+          "asked_in_setup": false,
+          "description": "Days a job stays in the Scored tab before the Job Agent scores it again; 0 scores every posting on every run."
+        },
+        {
           "key": "cost_cap_per_app",
           "default": "0.50",
           "required": true,
@@ -431,6 +438,19 @@
         "attempts",
         "rejections",
         "last_applied"
+      ]
+    },
+    {
+      "name": "Scored",
+      "kind": "table",
+      "description": "Every job the Job Agent has scored (or found expired), so below-floor postings are not scored again every run.",
+      "headers": [
+        "id",
+        "scored_at",
+        "fit",
+        "title",
+        "company",
+        "url"
       ]
     },
     {

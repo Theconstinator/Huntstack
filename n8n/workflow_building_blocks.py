@@ -141,11 +141,13 @@ class Workflow:
             p["mode"] = "runOnceForEachItem"
         return self.add(name, "n8n-nodes-base.code", 2, p, **extra)
 
-    def sheet_read(self, name, tab, filter_id_expr=None, **extra):
-        """Why: reads a whole tab, or only the rows whose id column matches filter_id_expr."""
+    def sheet_read(self, name, tab, filter_id_expr=None, range=None, **extra):
+        """Why: reads a whole tab, or only the rows whose id column matches filter_id_expr, or only an A1 range (e.g. "A:B")."""
         p = {"operation": "read",
              "documentId": {"__rl": True, "value": CFG["sheet_id"], "mode": "id"},
              "sheetName": {"__rl": True, "value": tab, "mode": "name"}, "options": {}}
+        if range:
+            p["options"]["dataLocationOnSheet"] = {"values": {"rangeDefinition": "specifyRangeA1", "range": range}}
         if filter_id_expr:
             p["filtersUI"] = {"values": [{"lookupColumn": "id", "lookupValue": filter_id_expr}]}
         return self.add(name, "n8n-nodes-base.googleSheets", 4.5, p,
